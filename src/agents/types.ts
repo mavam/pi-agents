@@ -6,6 +6,8 @@
  * agents; nothing outside `src/host` and `src/agents` sees pi-durable.
  */
 
+import type { Usage } from "@earendil-works/pi-ai";
+
 export const THINKING_LEVELS = [
   "off",
   "minimal",
@@ -62,6 +64,20 @@ export const EMPTY_USAGE: AgentUsage = {
   cacheWrite: 0,
   cost: 0,
 };
+
+/**
+ * What an agent's committed answers and compactions used, by model. An
+ * answer that still streams isn't committed yet. Usage that tools report,
+ * such as scripts' model calls, has no model, so it isn't included.
+ */
+export interface AgentModelUsage {
+  /** The agent's identity, unique across stores: its ID and when it was
+   * created. */
+  key: string;
+  name: string;
+  /** Totals, keyed `provider/modelId`. */
+  models: Readonly<Record<string, Usage>>;
+}
 
 /** The text of an assistant message and how it ended. */
 export interface AgentResult {

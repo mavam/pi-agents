@@ -86,6 +86,11 @@ export class HarnessObserver {
     return ids;
   }
 
+  /** The agents that changed since the last refresh took them. */
+  dirtyIds(): string[] {
+    return [...this.dirty];
+  }
+
   markDirty(id: string): void {
     this.dirty.add(id);
   }

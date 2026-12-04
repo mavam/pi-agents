@@ -216,6 +216,13 @@ session copies its entries while its agents start over in a new store.
 Recording growth rather than single answers needs no identity per answer,
 and catching up after Pi was closed takes one entry per agent and model.
 
+The session records committed usage once more as it closes, since a
+single-shot run or a session nobody resumes has no later chance. Only
+reading usage happens then, so closing does no other work, and agents
+still opening are left alone, as waiting for them would resume their work
+on the way out. What agents commit after it, while their storage closes,
+waits for the session's next start.
+
 Agent storage keeps the usage that tools return with their results, such
 as that of scripts' model calls, by tool, without the model. Pi counts
 such usage when its own tools report it, but an extension can record usage

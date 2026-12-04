@@ -435,6 +435,20 @@ export class SessionHost {
     for (const listener of this.listeners) listener();
   }
 
+  /**
+   * Before shutdown: bring the open agents' committed usage up to date, so
+   * the session can record it before it closes. Agents still opening are
+   * left alone: waiting for them would resume their work on the way out,
+   * and their usage reaches the session when it resumes. Never throws.
+   */
+  async flushUsage(): Promise<void> {
+    try {
+      await this.service?.flushUsage();
+    } catch (error) {
+      this.report(error);
+    }
+  }
+
   /** Session shutdown: pause agents and release the storage. A recovery
    * underway stops instead of reopening. */
   async stop(): Promise<void> {

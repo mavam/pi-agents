@@ -376,6 +376,21 @@ export class AgentService {
     });
   }
 
+  /**
+   * Bring `modelUsage()` up to date now rather than at the next refresh,
+   * such as before Pi closes the session. After refreshes underway, and
+   * reads only usage, so nothing else happens on the way out.
+   */
+  flushUsage(): Promise<void> {
+    const run = this.refreshChain.then(async () => {
+      if (this.closed) return;
+      await this.projection.reload();
+      await this.projection.refreshModelUsage(this.observer.dirtyIds());
+    });
+    this.refreshChain = run.catch(() => {});
+    return run;
+  }
+
   /** How many older messages the log dropped. */
   droppedMessages(): number {
     return this.messageLog.dropped();

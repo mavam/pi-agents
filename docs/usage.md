@@ -230,8 +230,9 @@ Pi's footer totals (tokens and cost), `/session`, and its breakdown by
 model count what agents use, including agents that agents spawned and
 their compactions, under the models they requested. An answer counts once
 it finished, so the totals grow while agents work. Each answer counts
-once, also after Pi restarts or crashes, and a resumed session catches up
-on usage it missed.
+once, also after Pi restarts or crashes. Pi records what agents committed
+when the session closes too, so print and JSON runs count it; usage that
+agents commit while Pi closes counts when you resume the session.
 
 The panel's usage also includes what agents' tools return with their
 results, such as their scripts' `models.classify()` and

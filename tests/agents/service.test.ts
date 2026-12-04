@@ -95,6 +95,36 @@ describe("AgentService", () => {
     expect(service.get("reviewer")?.closed).toBe(true);
   });
 
+  test("flushing usage reads what agents committed since the last refresh", async () => {
+    // No refresh comes on its own, as when Pi closes the session.
+    const service = await open({ refreshDelayMs: 60_000 });
+    const graph = await service.spawnGraph({
+      agents: [{ name: "scout", job: "look", cwd: ".", model: MODEL }],
+    });
+    const id = graph.nodes[0]?.agentId ?? "";
+    const conversation = await hostOf(service).harness.harness.conversation(
+      Number(id) as ConversationId,
+      BACKGROUND_CONTEXT,
+    );
+    const tokens = () =>
+      service.modelUsage()[0]?.models["faux/faux-1"]?.totalTokens ?? 0;
+    // The answer commits with its usage.
+    await until(async () => {
+      const page = await conversation?.entries(
+        {},
+        10,
+        undefined,
+        BACKGROUND_CONTEXT,
+      );
+      return (
+        page?.items.some((entry) => entry.kind === "pi.assistant") === true
+      );
+    });
+    expect(tokens()).toBe(0);
+    await service.flushUsage();
+    expect(tokens()).toBeGreaterThan(0);
+  });
+
   test("wait consumes results instead of delivering them", async () => {
     const service = await open();
     await service.spawnGraph({

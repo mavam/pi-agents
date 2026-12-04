@@ -1,8 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { stripVTControlCharacters } from "node:util";
+import type { Component } from "@earendil-works/pi-tui";
 import type { MessageInfo } from "../../src/agents/types.js";
 import { plainStyle } from "../../src/ui/messages.js";
-import { messageStream, streamRow } from "../../src/ui/stream.js";
+import {
+  messageStream,
+  openMessageStream,
+  streamRow,
+} from "../../src/ui/stream.js";
 
 const alpha = { id: "1", name: "alpha" };
 const beta = { id: "2", name: "beta" };
@@ -49,5 +54,48 @@ describe("/messages", () => {
     const long = message("4", alpha, beta, "one two three\nfour five", 0);
     const row = stripVTControlCharacters(streamRow(long, 30, plainStyle));
     expect(row).toBe("12:48:30 alpha → beta one two…");
+  });
+
+  test("filter accepts Kitty and modifyOtherKeys text and Shift+Backspace", async () => {
+    let view: Component | undefined;
+    let close: (() => void) | undefined;
+    const pending = openMessageStream(
+      {
+        ui: {
+          custom: (factory: (...args: unknown[]) => Component) =>
+            new Promise<void>((resolve) => {
+              close = resolve;
+              view = factory(
+                { terminal: { rows: 24 }, requestRender() {} },
+                {
+                  fg: (_name: string, text: string) => text,
+                  bold: (text: string) => text,
+                },
+                undefined,
+                resolve,
+              );
+            }),
+        },
+      } as never,
+      {
+        messages: () => messages,
+        emptyText: "No messages.",
+        attach() {},
+        next: { label: "agents", open() {} },
+        previous: { label: "agents", open() {} },
+        live: () => false,
+      },
+    );
+    const header = () =>
+      stripVTControlCharacters(view?.render(60)[0] ?? "").trim();
+    // Kitty CSI-u 'W', xterm modifyOtherKeys 'R', raw 'a', Kitty Shift+Backspace.
+    view?.handleInput?.("\x1b[87;2u");
+    view?.handleInput?.("\x1b[27;2;82~");
+    view?.handleInput?.("a");
+    expect(header()).toContain("Messages (1) · WRa▌");
+    view?.handleInput?.("\x1b[127;2u");
+    expect(header()).toContain("Messages (1) · WR▌");
+    close?.();
+    await pending;
   });
 });

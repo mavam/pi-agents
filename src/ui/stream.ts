@@ -26,6 +26,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import {
   type Component,
+  decodePrintableKey,
   getKeybindings,
   isKeyRelease,
   parseKey,
@@ -51,6 +52,19 @@ import {
 import type { AgentPanel } from "./panel.js";
 
 const REFRESH_MS = 500;
+
+/** Printable text decoded from raw input, Kitty CSI-u, or xterm modifyOtherKeys. */
+function printableText(data: string): string | undefined {
+  const decoded = decodePrintableKey(data);
+  if (decoded !== undefined) return decoded;
+  if (!data) return undefined;
+  for (const ch of data) {
+    const code = ch.charCodeAt(0);
+    if (code < 32 || code === 0x7f || (code >= 0x80 && code <= 0x9f))
+      return undefined;
+  }
+  return data;
+}
 
 /** Whether a message matches a filter: its text, sender, or recipient
  * contains it, ignoring case. */
@@ -280,11 +294,15 @@ class MessageStreamView implements Component {
       const target = key === "tab" ? this.options.next : this.options.previous;
       this.close(target.open);
       return;
-    } else if (key === "backspace") this.query = this.query.slice(0, -1);
-    else if (key === "space" || (!data.startsWith("\u001b") && data >= " ")) {
-      // Space types too, so a filter can have several words.
-      this.query += key === "space" ? " " : data;
-      this.selected = undefined;
+    } else if (keybindings.matches(data, "tui.editor.deleteCharBackward")) {
+      this.query = this.query.slice(0, -1);
+    } else {
+      const text = printableText(data);
+      if (text !== undefined) {
+        // Space types too, so a filter can have several words.
+        this.query += text;
+        this.selected = undefined;
+      }
     }
     this.tui.requestRender();
   }

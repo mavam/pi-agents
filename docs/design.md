@@ -216,10 +216,12 @@ session copies its entries while its agents start over in a new store.
 Recording growth rather than single answers needs no identity per answer,
 and catching up after Pi was closed takes one entry per agent and model.
 
-Agent storage keeps the usage that tools report, such as that of scripts'
-model calls, by tool, without the model. Pi records usage by model, and
-attributing it to another model would misstate that model's spend, so
-Pi's totals leave it out; the panel still counts it.
+Agent storage keeps the usage that tools return with their results, such
+as that of scripts' model calls, by tool, without the model. Pi counts
+such usage when its own tools report it, but an extension can record usage
+in Pi's session only under a provider and a model, and attributing it to
+another model would misstate that model's spend. So Pi's totals leave it
+out; the panel still counts it.
 
 ## Working-agent cap
 
@@ -264,10 +266,12 @@ that appear or disappear later still update every agent's selection.
 
 The twin is separate from the user's session: it connects to the servers
 again and never shares the user's conversation, UI, or session-only
-changes. The one exception is usage its extensions record, such as that
-of a model a tool calls: the user paid for it, and the twin's session
-keeps nothing, so it reaches the user's session as the extension records
-it, as if the extension ran there.
+changes. The one exception is usage its extensions record in its session
+with `pi.appendUsage()`, such as that of a model a tool calls: the user
+paid for it, and the twin's session keeps nothing, so it reaches the
+user's session as the extension records it, as if the extension ran
+there. Usage a tool returns with its result belongs to the call, like that
+of any tool: it counts toward the calling agent's usage.
 
 Every agent gets all of its own tools: choosing among them would be
 policy, and an allowlist that named them would break as servers connect and
@@ -351,5 +355,5 @@ contexts as markers, like Pi's own transcript.
   reuse a group created before a crash.
 - Forking agents, a daemon or CLI, agents shared across sessions, and model
   changes for running agents.
-- Counting the usage that tools report in Pi's totals, which needs agent
-  storage to keep the model each call used.
+- Counting the usage that tools return in Pi's totals, which needs agent
+  storage to keep the model each call requested.

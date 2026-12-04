@@ -795,7 +795,14 @@ export class ToolTwin {
         if (event.type !== "entry_appended" || event.entry.type !== "usage")
           return;
         const { kind, provider, model, usage, note } = event.entry;
-        onUsage({ kind, provider, model, usage, ...(note ? { note } : {}) });
+        // The twin's session keeps its own.
+        onUsage({
+          kind,
+          provider,
+          model,
+          usage: structuredClone(usage),
+          ...(note ? { note } : {}),
+        });
       });
     await session.bindExtensions({
       onError: (error) =>

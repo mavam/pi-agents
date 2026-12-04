@@ -57,8 +57,10 @@ includes it and stays excluded when the allowlist omits it; tools with new
 names and MCP tools reach every agent. List only extensions whose tools
 work on their own: the twin has no UI, and its tools see an empty
 conversation rather than yours. Of what they record in the twin's session,
-only usage, such as that of a model a tool calls, reaches yours, where it
-counts in Pi's totals. Restart Pi after changing the list,
+only usage recorded with `pi.appendUsage()`, such as that of a model a
+tool calls, reaches yours, where it counts in Pi's totals. Usage a tool
+returns with its result counts toward the calling agent's usage in the
+panel instead, not toward Pi's totals. Restart Pi after changing the list,
 `mcp.json`, or your MCP sign-ins.
 
 ## Working agents

@@ -226,19 +226,22 @@ the new session.
 
 ## Usage and cost
 
-Pi's footer cost, `/session`, and its breakdown by model count what agents
-use, including agents that agents spawned and their compactions, under the
-models they used. An answer counts once it finished, so the totals grow
-while agents work. Each answer counts once, also after Pi restarts or
-crashes, and a resumed session catches up on usage it missed.
+Pi's footer totals (tokens and cost), `/session`, and its breakdown by
+model count what agents use, including agents that agents spawned and
+their compactions, under the models they requested. An answer counts once
+it finished, so the totals grow while agents work. Each answer counts
+once, also after Pi restarts or crashes, and a resumed session catches up
+on usage it missed.
 
-The panel's usage also includes what agents' tools report, such as their
-scripts' `models.classify()` and `models.generateImages()` calls. Pi's
-totals leave that out: Pi counts usage by model, and agent storage doesn't
-keep which model those calls used. Usage that
-[shared extensions](./configuration.md#extension-tools) record by model, as
-they would in your session, is the other way round: Pi's totals count it,
-but the panel doesn't know which agent's call it belongs to.
+The panel's usage also includes what agents' tools return with their
+results, such as their scripts' `models.classify()` and
+`models.generateImages()` calls. Pi's totals leave that out: Pi counts the
+usage of its own tools without a model, but an extension can record usage
+in Pi's session only under a provider and a model, and agent storage keeps
+tools' usage by tool alone. Usage that
+[shared extensions](./configuration.md#extension-tools) record with
+`pi.appendUsage()` is the other way round: Pi's totals count it, but the
+panel doesn't know which agent's call it belongs to.
 
 ## Commands
 

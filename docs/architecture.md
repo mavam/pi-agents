@@ -49,15 +49,17 @@ Pi's session records agents' model usage as usage entries, which Pi counts
 in its totals and extensions can read, for example to enforce a budget.
 Whenever an agent's committed usage of a model grows, pi-agents appends one
 entry of kind `subagent` with that growth, so an agent's entries add up to
-its usage:
+its usage. Shortened, without the `id`, `parentId`, and `timestamp` that
+Pi adds to every entry:
 
 ```json
 {"type":"usage","kind":"subagent","provider":"openrouter","model":"anthropic/claude-sonnet-4","usage":{"input":1200,"output":80,"cacheRead":0,"cacheWrite":0,"totalTokens":1280,"cost":{"input":0.0036,"output":0.0012,"cacheRead":0,"cacheWrite":0,"total":0.0048}},"note":"scout 3@1765000000000"}
 ```
 
 The note names the agent and ends with its identity, its ID and creation
-time, which stays unique when Pi forks the session. Usage that agents'
-tools report without a model isn't recorded. Usage that
+time, which stays unique when Pi forks the session. The model is the one
+the agent requested. Usage that agents' tools return with their results
+isn't recorded, as it has no model. Usage that
 [shared extensions](./configuration.md#extension-tools) record with
 `pi.appendUsage()` reaches the session unchanged, with their own kind and
 note, as they record it.

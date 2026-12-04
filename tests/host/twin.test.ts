@@ -2984,3 +2984,62 @@ export default function (pi) {
   await service.wait(["a"]);
   expect(service.get("a")?.result?.text).toContain("shared-helper-ok");
 });
+
+test("usage that the twin's extensions record reaches Pi's session", async () => {
+  const pkg = trackedTempDir("pi-agents-twin-usage-");
+  const record = {
+    kind: "web_summary",
+    provider: "openrouter",
+    model: "anthropic/claude-sonnet-4",
+    usage: {
+      input: 100,
+      output: 20,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 120,
+      cost: {
+        input: 0.3,
+        output: 0.3,
+        cacheRead: 0,
+        cacheWrite: 0,
+        total: 0.6,
+      },
+    },
+    note: "summary",
+  };
+  fs.writeFileSync(
+    path.join(pkg, "package.json"),
+    JSON.stringify({ name: "twin-usage", pi: { extensions: ["./usage.ts"] } }),
+  );
+  fs.writeFileSync(
+    path.join(pkg, "usage.ts"),
+    `import { Type } from "typebox";
+export default function (pi) {
+  pi.registerTool({
+    name: "summarize",
+    label: "Summarize",
+    description: "Summarize with a model",
+    parameters: Type.Object({}),
+    async execute() {
+      pi.appendUsage(${JSON.stringify(record)});
+      return { content: [{ type: "text", text: "summarized" }], details: {} };
+    },
+  });
+}
+`,
+  );
+  const recorded: unknown[] = [];
+  const twin = await ToolTwin.open({
+    cwd: trackedTempDir(),
+    extensions: [pkg],
+    trusted: false,
+    onProblem: () => {},
+    onUsage: (usage) => recorded.push(usage),
+  });
+  try {
+    await twin.call("summarize", {}, undefined, () => {});
+    expect(recorded).toEqual([record]);
+  } finally {
+    await twin.close();
+  }
+});

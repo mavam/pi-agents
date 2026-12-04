@@ -235,7 +235,10 @@ crashes, and a resumed session catches up on usage it missed.
 The panel's usage also includes what agents' tools report, such as their
 scripts' `models.classify()` and `models.generateImages()` calls. Pi's
 totals leave that out: Pi counts usage by model, and agent storage doesn't
-keep which model those calls used.
+keep which model those calls used. Usage that
+[shared extensions](./configuration.md#extension-tools) record by model, as
+they would in your session, is the other way round: Pi's totals count it,
+but the panel doesn't know which agent's call it belongs to.
 
 ## Commands
 

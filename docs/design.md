@@ -264,7 +264,12 @@ that appear or disappear later still update every agent's selection.
 
 The twin is separate from the user's session: it connects to the servers
 again and never shares the user's conversation, UI, or session-only
-changes. Every agent gets all of its own tools: choosing among them would be
+changes. The one exception is usage its extensions record, such as that
+of a model a tool calls: the user paid for it, and the twin's session
+keeps nothing, so it reaches the user's session as the extension records
+it, as if the extension ran there.
+
+Every agent gets all of its own tools: choosing among them would be
 policy, and an allowlist that named them would break as servers connect and
 change. A shared extension tool that overrides a built-in name (such as a
 custom `read` or `grep`) still follows that built-in's allowlist slot, so

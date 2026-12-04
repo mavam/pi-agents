@@ -25,6 +25,12 @@ authors mark them as read-only or idempotent. Work that crashes Pi repeatedly en
 Pending results aren't lost, but can arrive more than once after a crash
 if Pi hadn't saved them, including results returned by a direct wait.
 
+Agents' [usage](./usage.md#usage-and-cost) reaches Pi's session exactly
+once: each usage entry names its agent, so a resumed session records only
+what it lacks, such as usage that agents committed while Pi was closing.
+A forked session keeps the usage its copied history recorded, as Pi does
+for its own answers, and its agents start from nothing.
+
 If agent storage fails, agents pause and Pi tells you. They resume when
 storage reopens. A second failure within a minute leaves them paused until
 you next use them. Sessions started with `--no-session` keep agents in
@@ -36,6 +42,22 @@ Agents' storage lives in `~/.pi/agent/pi-agents/sessions/<session-id>/`,
 with one directory per Pi session, apart from Pi's session file. See
 [storage retention](./configuration.md#storage-retention) to limit how long
 inactive stores remain.
+
+## Usage entries
+
+Pi's session records agents' model usage as usage entries, which Pi counts
+in its totals and extensions can read, for example to enforce a budget.
+Whenever an agent's committed usage of a model grows, pi-agents appends one
+entry of kind `subagent` with that growth, so an agent's entries add up to
+its usage:
+
+```json
+{"type":"usage","kind":"subagent","provider":"openrouter","model":"anthropic/claude-sonnet-4","usage":{"input":1200,"output":80,"cacheRead":0,"cacheWrite":0,"totalTokens":1280,"cost":{"input":0.0036,"output":0.0012,"cacheRead":0,"cacheWrite":0,"total":0.0048}},"note":"scout 3@1765000000000"}
+```
+
+The note names the agent and ends with its identity, its ID and creation
+time, which stays unique when Pi forks the session. Usage that agents'
+tools report without a model isn't recorded.
 
 ## Extension lifecycle events
 

@@ -21,6 +21,7 @@ import {
   MessageTranscript,
   registerMessageEntryRenderer,
 } from "./pi/transcript.js";
+import { UsageRecorder } from "./pi/usage.js";
 import { FocusController } from "./ui/focus.js";
 import { FancyFooterReporter } from "./ui/footer.js";
 import { statusOf } from "./ui/format.js";
@@ -36,6 +37,7 @@ export default function agentExtension(pi: ExtensionAPI): void {
   const panel = new AgentPanel(host);
   const focus = new FocusController(host, panel);
   const transcript = new MessageTranscript(pi);
+  const usage = new UsageRecorder(pi);
   // The footer counts Pi's agents: open ones, and closed ones that
   // messaging opens again. Agents that agents spawned belong to their
   // agent, so closed ones drop out.
@@ -73,6 +75,8 @@ export default function agentExtension(pi: ExtensionAPI): void {
     // Messages sent before messaging was turned off still get their cards,
     // also those a crash left behind and the service delivers at start.
     transcript.sync(host.current()?.messages() ?? []);
+    // Pi's session totals count what agents used, once committed.
+    usage.sync(host.current()?.modelUsage() ?? []);
   });
 
   registerMessageRenderers(pi);
@@ -138,6 +142,7 @@ export default function agentExtension(pi: ExtensionAPI): void {
     focus.install(ctx);
     panel.update(ctx);
     transcript.start(ctx);
+    usage.start(ctx);
     const sessionId = ctx.sessionManager.getSessionId();
     const restored = host.start(ctx);
     const generation = host.generation;
@@ -195,6 +200,7 @@ export default function agentExtension(pi: ExtensionAPI): void {
     parent.clear();
     footer.dispose();
     transcript.stop();
+    usage.stop();
     await host.stop();
   });
 }

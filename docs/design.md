@@ -196,6 +196,31 @@ Pi's session and agent storage are separate, so result delivery is
 This does not guarantee exactly-once tool effects. See
 [durability](./architecture.md#durability) for recovery behavior.
 
+## Usage
+
+What agents spend belongs to the session that started them, so Pi's
+totals count it like the session's own spend: by model, which keeps Pi's
+breakdown by model true. Only committed usage counts. A streaming answer's
+usage can still change or vanish with an interrupt or a crash, while
+committed usage only grows, so recording its growth never has to take
+anything back.
+
+Usage, unlike results, reaches Pi's session **exactly once**, although no
+commit covers both stores either. Each usage entry names its agent, so
+the session's entries alone say how much of each agent's usage the session
+holds, on any branch. After a restart or a crash, the session records what
+it lacks: an entry exists or it doesn't, and no second record, which a
+crash could separate from it, says what was recorded. Identities include
+the agent's creation time, as delivery identities do, because a forked
+session copies its entries while its agents start over in a new store.
+Recording growth rather than single answers needs no identity per answer,
+and catching up after Pi was closed takes one entry per agent and model.
+
+Agent storage keeps the usage that tools report, such as that of scripts'
+model calls, by tool, without the model. Pi records usage by model, and
+attributing it to another model would misstate that model's spend, so
+Pi's totals leave it out; the panel still counts it.
+
 ## Working-agent cap
 
 The optional cap limits active agents rather than individual requests.
@@ -321,3 +346,5 @@ contexts as markers, like Pi's own transcript.
   reuse a group created before a crash.
 - Forking agents, a daemon or CLI, agents shared across sessions, and model
   changes for running agents.
+- Counting the usage that tools report in Pi's totals, which needs agent
+  storage to keep the model each call used.

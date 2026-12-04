@@ -95,8 +95,9 @@ queued messages from you or Pi it `dropped`; and `agent_spawn` returns the `grou
 `agents`, each with `id` and `name`. A refused call rejects with its reason.
 Scripts can also use [`models`](https://pi.dev/docs/latest/codemode#models)
 to list models, run classifiers, and generate images. These calls count
-toward the agent's usage. Agents start agents of their own only when you let
-them [spawn](./graphs.md#agents-that-spawn-agents).
+toward the agent's usage in the panel, but not in Pi's
+[session totals](#usage-and-cost). Agents start agents of their own only
+when you let them [spawn](./graphs.md#agents-that-spawn-agents).
 
 ## Skills
 
@@ -222,6 +223,19 @@ resume a session.
 Switching sessions pauses the original session's agents. Resume that
 session to continue them and receive results; they don't follow you to
 the new session.
+
+## Usage and cost
+
+Pi's footer cost, `/session`, and its breakdown by model count what agents
+use, including agents that agents spawned and their compactions, under the
+models they used. An answer counts once it finished, so the totals grow
+while agents work. Each answer counts once, also after Pi restarts or
+crashes, and a resumed session catches up on usage it missed.
+
+The panel's usage also includes what agents' tools report, such as their
+scripts' `models.classify()` and `models.generateImages()` calls. Pi's
+totals leave that out: Pi counts usage by model, and agent storage doesn't
+keep which model those calls used.
 
 ## Commands
 

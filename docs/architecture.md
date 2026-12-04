@@ -57,7 +57,10 @@ its usage:
 
 The note names the agent and ends with its identity, its ID and creation
 time, which stays unique when Pi forks the session. Usage that agents'
-tools report without a model isn't recorded.
+tools report without a model isn't recorded. Usage that
+[shared extensions](./configuration.md#extension-tools) record with
+`pi.appendUsage()` reaches the session unchanged, with their own kind and
+note, as they record it.
 
 ## Extension lifecycle events
 

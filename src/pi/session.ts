@@ -25,6 +25,7 @@ import {
   type ExtensionContext,
   getAgentDir,
   SettingsManager,
+  type UsageRecord,
 } from "@earendil-works/pi-coding-agent";
 import { createAgentExtensions } from "../agents/extensions.js";
 import type { HarnessReport } from "../agents/failures.js";
@@ -62,6 +63,9 @@ const REOPEN_INTERVAL_MS = 60_000;
 
 export interface SessionHostOptions {
   events?: Pick<ExtensionAPI["events"], "emit">;
+  /** Records usage in Pi's session, such as what the tool twin's
+   * extensions record. */
+  appendUsage?: (record: UsageRecord) => void;
   /** Tests only: open the storage of a directory, or memory without one. */
   openStorage?: (directory: string | undefined) => Promise<Storage>;
 }
@@ -275,6 +279,8 @@ export class SessionHost {
           extensions: twinExtensions.value,
           trusted,
           onProblem: (problem) => this.report(new Error(problem)),
+          // The extensions spent it for this session, as if they ran in it.
+          onUsage: (record) => this.appendUsage(record),
         },
       });
       service = await AgentService.start({
@@ -402,6 +408,16 @@ export class SessionHost {
       if (text !== undefined) this.report(new Error(text));
     } catch {
       this.report(report.error);
+    }
+  }
+
+  /** Record usage in Pi's session; never throws into the extension that
+   * recorded it. */
+  private appendUsage(record: UsageRecord): void {
+    try {
+      this.options.appendUsage?.(record);
+    } catch (error) {
+      this.report(new Error(`Recording usage failed: ${message(error)}`));
     }
   }
 

@@ -13,13 +13,14 @@ release.
   `ExtensionFactory`. The `coding-agent` <-> `pi-durable` bridge (including
   the headless tool twin in `src/host/twin*.ts`) remains necessary for as long
   as `pi-agents` runs inside `coding-agent`.
-- **`apps/p4`** (`@earendil-works/p4`, clean-room rework that replaced
-  `apps/p3` / Pi Roam on `2026-12-04`) is upstream's durable platform on
-  `Chord v2` + `pi-durable`: one server per person, one `pi-durable` worker
-  process per session, workspace/thing/tick permissions, built-in `codemode`
-  and image fitting, multi-author inputs (`InputAuthor`), web + desktop
-  WebView shells (`apps/p3-mac`, `apps/p3-windows`), and hot-reloading
-  three-facet plugins (`@earendil-works/p4/v1`).
+- **`apps/p4`** (`@earendil-works/p4`, started as a verbatim copy of `p3`'s
+  base in `614cf8d33` on `2026-11-30` and replaced `apps/p3` / Pi Roam on
+  `2026-12-04`) is upstream's durable platform on `Chord v2` + `pi-durable`:
+  one server per person, one `pi-durable` worker process per session,
+  workspace/thing/tick permissions, built-in `codemode` and image fitting,
+  multi-author inputs (`InputAuthor`), web + desktop WebView shells
+  (`apps/p3-mac`, `apps/p3-windows`), and hot-reloading three-facet plugins
+  (`@earendil-works/p4/v1`, still actively evolving).
 - **`apps/p2`** remains in-tree as the older proving ground (TUI, native
   Durable MCP, subagents, codemode); `p4` is the active successor.
 
@@ -29,9 +30,10 @@ release.
 
 1. **Dual-target core (CLI + `p4`):** If `p4` stays web/desktop/mobile-only
    without a TUI, `coding-agent` remains the terminal daily driver. Keeping
-   `src/agents/` strictly pure `pi-durable` (no `coding-agent` or `p4`
-   imports) lets one orchestration core back both a `coding-agent` extension
-   and a `p4` plugin.
+   `src/agents/` free of direct `coding-agent` or `p4` imports (and
+   decoupling its remaining `../host/{tools,prompt,twin-tools,working}.js`
+   imports ahead of a port) lets one orchestration core back both a
+   `coding-agent` extension and a `p4` plugin.
 2. **`p4`-native successor:** If `p4` becomes the daily driver (either by
    adding a TUI or replacing CLI usage), retire the `coding-agent` bridge and
    focus `pi-agents` purely on multi-agent orchestration as a `p4` plugin.
@@ -43,10 +45,11 @@ When building a `p4` adapter/plugin:
 - **Discard** the `coding-agent` host bridge (`src/pi/`, `src/host/twin*.ts`,
   `src/host/hooks.ts`, `src/host/lock.ts`, `src/host/storage.ts`,
   `src/host/retention.ts`, `src/host/models.ts`, `src/host/harness-setup.ts`,
-  and `src/ui/attach.ts`). `p4` natively runs each session in a `pi-durable`
-  worker with shared models, execution environments, `codemode`, `fit-images`,
+  and `src/ui/`). `p4` natively runs each session in a `pi-durable` worker
+  with shared models, execution environments, `codemode`, `fit-images`,
   archival/sleep lifecycle, native MCP (once built), and per-conversation
-  `TranscriptFeed`.
+  transcripts (`AgentConversation`, renamed from `TranscriptFeed` in
+  `c06ec85aa`).
 - **Port** the orchestration layer that makes `pi-agents` distinct as a
   three-facet `p4` plugin (unless `p4`'s subagents plugin `ERNDL-1266` ends up
   covering it natively):
@@ -71,11 +74,16 @@ When building a `p4` adapter/plugin:
     for peer-message entries inside transcripts, `CodingSessionParts`
     (`slot: "header"`) for a compact live DAG/agent status bar or drawer, and
     `thingPage` views for profile configuration and graph inspection. Clicking
-    any agent opens its native `TranscriptFeed` — no custom attach view needed.
+    any agent opens its native conversation transcript — no custom attach
+    view needed.
 
-Keep the `src/agents/` boundary intact (verified by
-`tests/architecture.test.ts`): pure `pi-durable`, zero `coding-agent` or `p4`
-imports.
+Keep `src/agents/` free of direct `coding-agent` or `p4` imports (note
+`tests/architecture.test.ts` currently enforces the inverse boundary — only
+`src/host/`, `src/agents/`, and `src/ui/attach.ts` may import `pi-durable`).
+As prep work before porting to `p4`, decouple `src/agents/extensions.ts`,
+`creation.ts`, `projection.ts`, and `spawn-support.ts` from
+`../host/{tools,prompt,twin-tools,working}.js`, since `tools.ts` and
+`prompt.ts` import `@earendil-works/pi-coding-agent`.
 
 ### Concrete `p4` constraints to design around
 
@@ -129,7 +137,8 @@ Revisit and refine these assumptions on every Pi release:
 | **Native MCP in `p4`** | Not built yet; only referenced as a design example for `againWhen` and `str()` tool outputs. | Once an MCP plugin lands in `apps/p4/plugins/`, gate 4 clears and `p4` beats the `coding-agent` twin on shared connections. |
 | **Prompt & skills plugin in `p4`** | `InstructionsKind` and `SkillsKind` are designed in `target-api.md`, but `plugins/prompt` is not ported into `apps/p4/plugins/` yet. | Porting `plugins/prompt` restores gate 1 and gives a concrete reference for an agent-profiles thing kind. |
 | **Sleeping workers & waker (`ERNDL-1414`)** | Workers currently stay alive for the full duration of any Durable sleep. | Server-side waker lets parked graph waits and long-running agents hibernate cleanly. |
-| **Subagent usage in `coding-agent` (`pi.appendUsage()`)** | Newly unlocked in Pi `1.8.0`; `UsageEntry` has no dedup ID across separate storages, so `pi-agents` needs durable delta accounting. | Dedicated follow-up PR closes the last real user-facing gap on `coding-agent`. |
+| **Subagent usage in `coding-agent` (`pi.appendUsage()`)** | Newly unlocked in Pi `1.8.0`; `UsageEntry` has no dedup ID across separate storages, and twin-hosted extensions calling `pi.appendUsage()` write to the twin's in-memory session unless forwarded. | If `pi-durable` exposes durable per-call attribution for `UsageDoc.tools` or `coding-agent` adds idempotent usage keys, our accounting simplifies; otherwise a follow-up PR implements delta accounting and twin forwarding. |
+| **Codemode parity gaps (`pi-durable` vs `coding-agent`)** | `pi-durable` `1.8.0`'s codemode does not yet forward `sessionId` to `models.classify()` / `models.generateImages()` or the 3rd `{ aspectRatio, size }` argument to `generateImages()`. | Once `pi-durable` adds them, agents' scripts get full parity with Pi's codemode automatically. |
 
 ## Upstream Status Check
 
@@ -167,12 +176,21 @@ these four gates:
    plugins can contribute Durable tools, tasks, and views via
    `@earendil-works/p4/v1`.
 
-### 3. `coding-agent`, `pi-mcp`, `pi-codemode`, and `pi-tui` delta
+### 3. `coding-agent`, `pi-ai`, `pi-mcp`, `pi-codemode`, and `pi-tui` delta
 
-- Skim `packages/coding-agent/CHANGELOG.md`, `packages/mcp/CHANGELOG.md`,
-  `packages/codemode/CHANGELOG.md`, and `packages/tui/CHANGELOG.md` for
-  changes affecting `src/host/twin*.ts`, `src/host/tools.ts`, `src/pi/`, or
-  `src/ui/`, and for newly unlocked extension APIs.
+- Skim `packages/coding-agent/CHANGELOG.md`, `packages/ai/CHANGELOG.md`,
+  `packages/mcp/CHANGELOG.md`, `packages/codemode/CHANGELOG.md`, and
+  `packages/tui/CHANGELOG.md` for changes affecting `src/host/twin*.ts`,
+  `src/host/tools.ts`, `src/pi/`, `src/ui/`, or the shared model runtime, and
+  for newly unlocked extension APIs.
+- Re-verify logic that `pi-agents` mirrors from Pi so it does not drift:
+  `validateMcpServerConfig()` and `mcpNamespace()` in `src/host/twin.ts`,
+  `CODEMODE_PROMPT` in `src/host/tools.ts`, and `printableText()` in
+  `src/ui/stream.ts` (mirrors `Input.handleInput`).
+- Before writing a release changelog entry, verify every user-facing claim
+  directly against the installed `node_modules/@earendil-works/*` packages
+  (confirming the behavior actually reaches `pi-durable` agents, not just
+  `coding-agent` sessions).
 
 ### 4. Assessment summary
 
@@ -191,53 +209,65 @@ Cover five points:
 
 ## Release Log
 
-### 2026-12-04 — Pi `1.8.0` (`08a6827fd`; `v1.8.0` is `867444aa6`)
+### 2026-12-04 — Pi `1.8.0` (released `2026-12-03`, tag `867444aa6`; `main` inspected at `08a6827fd`)
 
-- **`pi-agents`:** `v0.44.0` + the Pi `1.8.0` upgrade on
+- **`pi-agents`:** `v0.44.0` + the Pi `1.8.0` upgrade (`#139`) on
   `@earendil-works/pi-durable` `1.8.0` (swapped Photon for
   `createNodePiImages()`, adopted `decodePrintableKey()` +
   `tui.editor.deleteCharBackward` in `/messages`, and added `protocol`
   validation in `src/host/twin.ts`).
 - **`packages/durable` (`1.8.0`):**
   - Breaking changes (`FileSystem.flushDir`, plain-text indexed strings in
-    SQLite/StoreStorage, lone-surrogate/NUL checks) did not break `pi-agents`.
+    SQLite/StoreStorage, lone-surrogate/NUL checks) did not affect `pi-agents`
+    (`openNodeJsonlStorage` uses `NodeExecutionEnv`, and all doc/task/request
+    IDs are generated ASCII).
   - Added `@earendil-works/pi-durable/images/pi-images` (`createNodePiImages`,
     ~7× faster and ~12× lower peak RAM than Photon with idle drop).
   - Fixed `Harness.observeConversation()` / `observeTaskGraph()` first-revision
-    memory leak (`ERNDL-1289`), `codemode` warning on truncated nested text
+    retention (`ERNDL-1289`), `codemode` warning on truncated nested text
     from schema-less tools (`#12594`), `JsonlStorage` `fsync` directory
     flushes (`#12683`), and Windows Git Bash >8 KB commands (`#12340`).
-- **`packages/coding-agent` / `pi-mcp` / `pi-codemode` / `pi-tui` (`1.8.0`):**
+- **`packages/coding-agent` / `pi-ai` / `pi-mcp` / `pi-codemode` / `pi-tui` (`1.8.0`):**
+  - Audited breaking changes (`getShellConfig()` Windows `commandTransport: "env"`,
+    `SessionManager.open(path)` directory behavior, `openrouter-images` API
+    rename): none affect `pi-agents` (we do not call `getShellConfig()`, and
+    `twin.ts` uses `SessionManager.inMemory()`).
   - **Unlocked:** `pi.appendUsage()` lets extensions record subagent model
-    usage into Pi's footer cost and `/session` stats (planned as a dedicated
-    follow-up PR with durable delta tracking).
+    usage into Pi's footer cost and `/session` stats (tracked as a dedicated
+    follow-up PR, including forwarding usage from twin-hosted extensions).
   - Stateless MCP `2026-07-28` (`"protocol": "2026-07-28"`), `mcp.json` JSON
-    schema, `decodePrintableKey()` export, `SKILL.md` memory fix, and
+    schema, `decodePrintableKey()` export, `SKILL.md` memory fix, OpenRouter
+    `/images` + OpenCode/Baseten decision models in `pi-ai`, and
     `const tools`/`const console` shadowing fix in `pi-codemode`.
+  - **Remaining parity gaps:** `pi-durable`'s codemode still omits `sessionId`
+    forwarding and `{ aspectRatio, size }` for `models.classify()` /
+    `models.generateImages()`.
 - **Platform shift (`apps/p3` -> `apps/p4`):**
   - **`apps/p3` (Pi Roam) was deleted** in `14a5a08fe` (`2026-12-04`; last
-    commit with `p3` is `203feefb9`) and replaced by **`apps/p4`** (19
-    built-in plugins: `admin`, `backup`, `chrome`, `coding`, `control`,
-    `environments`, `harness`, `home`, `host-bridge`, `layout`, `notes`,
-    `providers`, `runner`, `secrets`, `sessions`, `sign-in`, `things`, `tools`,
+    commit with `p3` is `203feefb9`) and replaced by **`apps/p4`** (started as
+    a verbatim copy of `p3`'s base in `614cf8d33`; 19 built-in plugins:
+    `admin`, `backup`, `chrome`, `coding`, `control`, `environments`,
+    `harness`, `home`, `host-bridge`, `layout`, `notes`, `providers`,
+    `runner`, `secrets`, `sessions`, `sign-in`, `things`, `tools`,
     `transcript`). `apps/p3-mac` and `apps/p3-windows` remain as desktop
-    WebView shells on `p4`'s host bridge.
-  - **Readiness: ~2/4 `p4` port gates met** (same score as `p3`, different
-    shape):
+    WebView shells on `p4`'s host bridge. Note `@earendil-works/p4/v1` is still
+    actively breaking (e.g. `c06ec85aa` renamed `TranscriptFeed` to
+    `AgentConversation`).
+  - **Readiness: 1/4 met, 3 partial** (compared with `p3`'s 2/4 on `2026-11-27`):
     1. Core harness & prompts: **partial** (harness, tools, providers,
        environments, sessions, and `codemode` built; `plugins/prompt` not
        ported yet).
     2. Daily-driver surface: **met on web/desktop** (`coding` app with
-       projects/rail/flat settings, `home` launcher, `admin` pane grid,
-       multi-author `transcript` + `Composer`, macOS/Windows WebView shells);
-       still **no TUI**.
+       projects/rail/flat settings, `home` launcher, `admin` Super Admin +
+       `layout` pane grid, multi-author `transcript` + `Composer`,
+       macOS/Windows WebView shells); still **no TUI**.
     3. Native subagents & codemode: **partial** (`codemode` is now built in
        `plugins/harness/codemode.ts` and `InputAuthor` / `AgentKind` prepare
        for subagents, but `ERNDL-1266` subagents plugin is still planned;
        `sessions.subagents` is currently base-internal).
-    4. Native MCP & user plugins: **partial** (frozen `@earendil-works/p4/v1`
-       plugin SDK + `p4 apply` hot-reload + `testServer`/`openPage`; no MCP
-       plugin built yet).
+    4. Native MCP & user plugins: **partial** (three-facet `@earendil-works/p4/v1`
+       plugin SDK + `p4 apply` hot-reload + `testServer`/`openPage` exist,
+       still evolving; no MCP plugin built yet).
   - **Decision:** stay on `coding-agent`; revisit `p4` prototyping after
     `ERNDL-1266` and MCP land.
 

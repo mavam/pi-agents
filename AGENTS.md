@@ -31,7 +31,8 @@ manually.
 
 - For questions about upstream `pi-durable` / `p4` progress, shim status,
   future trajectory, or when to port `pi-agents` onto `p4`, follow
-  `.agents/references/trajectory.md`.
+  `.agents/references/trajectory.md`, and update its Release Log on every Pi
+  upgrade.
 - Keep the docs in sync with user-facing changes: the manual under `docs/`
   (`usage.md`, `graphs.md`, `messaging.md`, `profiles.md`,
   `configuration.md`, `architecture.md`, `hooks.md`) and `docs/design.md` for design

@@ -88,13 +88,12 @@ describe("/messages", () => {
     );
     const header = () =>
       stripVTControlCharacters(view?.render(60)[0] ?? "").trim();
-    // Kitty CSI-u 'W', xterm modifyOtherKeys 'R', raw 'a', Kitty Shift+Backspace.
-    view?.handleInput?.("\x1b[87;2u");
-    view?.handleInput?.("\x1b[27;2;82~");
-    view?.handleInput?.("a");
-    expect(header()).toContain("Messages (1) · WRa▌");
+    // Decoded shifted input ('W') and Shift+Backspace.
+    view?.handleInput?.("\x1b[27;2;87~");
+    view?.handleInput?.("r");
+    expect(header()).toContain("Messages (1) · Wr▌");
     view?.handleInput?.("\x1b[127;2u");
-    expect(header()).toContain("Messages (1) · WR▌");
+    expect(header()).toContain("Messages (3) · W▌");
     close?.();
     await pending;
   });

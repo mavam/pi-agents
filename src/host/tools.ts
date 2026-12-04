@@ -149,7 +149,7 @@ function adaptReadOnly(
   });
 }
 
-/** pi-images, loaded with the first image `read` or tool results prepare. */
+/** pi-images, loaded when `read` or a tool result first prepares an image. */
 function lazyImages(): ImageProcessor {
   let processor: Promise<ImageProcessor> | undefined;
   return {

@@ -25,6 +25,7 @@ import {
   type ExtensionContext,
   getAgentDir,
   SettingsManager,
+  type UsageRecord,
 } from "@earendil-works/pi-coding-agent";
 import { createAgentExtensions } from "../agents/extensions.js";
 import type { HarnessReport } from "../agents/failures.js";
@@ -62,6 +63,9 @@ const REOPEN_INTERVAL_MS = 60_000;
 
 export interface SessionHostOptions {
   events?: Pick<ExtensionAPI["events"], "emit">;
+  /** Records usage in Pi's session, such as what the tool twin's
+   * extensions record. */
+  appendUsage?: (record: UsageRecord) => void;
   /** Tests only: open the storage of a directory, or memory without one. */
   openStorage?: (directory: string | undefined) => Promise<Storage>;
 }
@@ -275,6 +279,8 @@ export class SessionHost {
           extensions: twinExtensions.value,
           trusted,
           onProblem: (problem) => this.report(new Error(problem)),
+          // The extensions spent it for this session, as if they ran in it.
+          onUsage: (record) => this.appendUsage(record),
         },
       });
       service = await AgentService.start({
@@ -405,6 +411,16 @@ export class SessionHost {
     }
   }
 
+  /** Record usage in Pi's session; never throws into the extension that
+   * recorded it. */
+  private appendUsage(record: UsageRecord): void {
+    try {
+      this.options.appendUsage?.(record);
+    } catch (error) {
+      this.report(new Error(`Recording usage failed: ${message(error)}`));
+    }
+  }
+
   /** Report a failure; never throws, as it often runs in error handlers. */
   private report(error: unknown): void {
     notify(this.ctx, `pi-agents: ${message(error)}`);
@@ -417,6 +433,20 @@ export class SessionHost {
 
   private emit(): void {
     for (const listener of this.listeners) listener();
+  }
+
+  /**
+   * Before shutdown: bring the open agents' committed usage up to date, so
+   * the session can record it before it closes. Agents still opening are
+   * left alone: waiting for them would resume their work on the way out,
+   * and their usage reaches the session when it resumes. Never throws.
+   */
+  async flushUsage(): Promise<void> {
+    try {
+      await this.service?.flushUsage();
+    } catch (error) {
+      this.report(error);
+    }
   }
 
   /** Session shutdown: pause agents and release the storage. A recovery

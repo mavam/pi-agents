@@ -11,6 +11,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { ClientIdentity, Models, ToolCall } from "@earendil-works/pi-ai";
+import type { UsageRecord } from "@earendil-works/pi-coding-agent";
 import {
   type Conversation,
   type ConversationId,
@@ -65,6 +66,8 @@ export interface AgentHarnessOptions {
     onProblem: (message: string) => void;
     /** How long to wait for a connecting MCP server when needed. */
     startupWaitMs?: number;
+    /** Usage the twin's extensions record, for Pi's session. */
+    onUsage?: (record: UsageRecord) => void;
   };
 }
 

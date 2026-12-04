@@ -36,6 +36,7 @@ import { HarnessObserver } from "./observer.js";
 import type { Parent } from "./parent.js";
 import { Projection } from "./projection.js";
 import {
+  agentKey,
   type GraphRecord,
   graphDeliveryId,
   isSpawned,
@@ -48,6 +49,7 @@ import { AgentStore } from "./store.js";
 import {
   AgentError,
   type AgentInfo,
+  type AgentModelUsage,
   type GraphInfo,
   type GraphSpec,
   type MessageInfo,
@@ -358,6 +360,35 @@ export class AgentService {
           options.includeSingle || !info.single || info.owner !== undefined,
       )
       .sort((left, right) => left.createdAt - right.createdAt);
+  }
+
+  /**
+   * What every agent used by model, agents that agents spawned included:
+   * their committed answers and compactions, without answers that still
+   * stream or usage that tools report.
+   */
+  modelUsage(): AgentModelUsage[] {
+    return Object.entries(this.projection.agents()).flatMap(([id, record]) => {
+      const models = this.projection.modelUsageOf(id);
+      return models
+        ? [{ key: agentKey(id, record), name: record.name, models }]
+        : [];
+    });
+  }
+
+  /**
+   * Bring `modelUsage()` up to date now rather than at the next refresh,
+   * such as before Pi closes the session. After refreshes underway, and
+   * reads only usage, so nothing else happens on the way out.
+   */
+  flushUsage(): Promise<void> {
+    const run = this.refreshChain.then(async () => {
+      if (this.closed) return;
+      await this.projection.reload();
+      await this.projection.refreshModelUsage(this.observer.dirtyIds());
+    });
+    this.refreshChain = run.catch(() => {});
+    return run;
   }
 
   /** How many older messages the log dropped. */

@@ -78,4 +78,28 @@ describe("usage", () => {
     forked.sync([scout("3@2000", 100)]);
     expect(entries.at(-1)).toEqual(entry("3@2000", 100));
   });
+
+  test("a failing append reports once and never counts twice", () => {
+    // Pi saves each entry, but then fails, as when a listener throws.
+    const entries: Array<Record<string, unknown>> = [];
+    const pi = {
+      appendUsage: (record: object) => {
+        entries.push({ type: "usage", ...record });
+        throw new Error("listener failed");
+      },
+    } as unknown as ExtensionAPI;
+    const ctx = {
+      sessionManager: { getEntries: () => entries },
+    } as unknown as ExtensionContext;
+    const problems: string[] = [];
+    const recorder = new UsageRecorder(pi, (problem) => problems.push(problem));
+    recorder.start(ctx);
+    recorder.sync([scout("3@1000", 100)]);
+    recorder.sync([scout("3@1000", 100)]);
+    recorder.sync([scout("3@1000", 150)]);
+    expect(entries).toEqual([entry("3@1000", 100), entry("3@1000", 50)]);
+    expect(problems).toEqual([
+      "Recording agents' usage in Pi's session failed: listener failed",
+    ]);
+  });
 });

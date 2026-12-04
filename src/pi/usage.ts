@@ -1,9 +1,10 @@
 /**
  * Agents' model usage in Pi's session, which counts it in its totals: the
- * footer's cost, `/session`, and its breakdown by model. Usage reaches the
- * session once agent storage committed it, as `subagent` usage entries:
- * one per agent and model whenever its usage grew. Answers that still
- * stream count once committed.
+ * footer's tokens and cost, `/session`, and its breakdown by model, under
+ * the models agents requested. Usage reaches the session once agent
+ * storage committed it, as `subagent` usage entries: one per agent and
+ * model whenever its usage grew. Answers that still stream count once
+ * committed.
  *
  * Pi's session and agent storage are separate, so neither can tell what
  * the other holds after a crash. Each entry's note therefore ends with its
@@ -16,9 +17,9 @@
  *   { kind: "subagent", provider: "openrouter",
  *     model: "anthropic/claude-sonnet-4", note: "scout 3@1718000000000" }
  *
- * Usage that agents' tools report, such as their scripts' model calls,
- * stays out: Pi records usage by model, and agent storage keeps theirs
- * without one.
+ * Usage that agents' tools return with their results, such as their
+ * scripts' model calls, stays out: an extension can record usage only
+ * under a provider and a model, and agent storage keeps theirs by tool.
  */
 
 import type { Usage } from "@earendil-works/pi-ai";
@@ -101,13 +102,23 @@ function slot(identity: string, model: string): string {
 export class UsageRecorder {
   /** The usage the session holds, by agent identity and model. */
   private readonly recorded = new Map<string, Usage>();
+  /** Problems this session reported already, so they report once. */
+  private readonly reported = new Set<string>();
   private ctx: ExtensionContext | undefined;
 
-  constructor(private readonly pi: ExtensionAPI) {}
+  constructor(
+    private readonly pi: ExtensionAPI,
+    /** A problem the user should know about, in the session's context. */
+    private readonly onProblem: (
+      message: string,
+      ctx: ExtensionContext,
+    ) => void = () => {},
+  ) {}
 
   /** Session start: tally the usage the session holds already. */
   start(ctx: ExtensionContext): void {
     this.ctx = ctx;
+    this.reported.clear();
     this.tally();
   }
 
@@ -139,9 +150,27 @@ export class UsageRecorder {
     }
   }
 
+  /** Report a problem once per session. */
+  private report(key: string, message: string): void {
+    const ctx = this.ctx;
+    if (!ctx || this.reported.has(key)) return;
+    this.reported.add(key);
+    this.onProblem(message, ctx);
+  }
+
   sync(agents: readonly AgentModelUsage[]): void {
     if (!this.ctx) return;
-    for (const agent of agents)
+    for (const agent of agents) {
+      const note = `${agent.name} ${agent.key}`;
+      // A tally after a restart must find the agent again, or its usage
+      // would count twice.
+      if (IDENTITY.exec(note)?.[1] !== agent.key) {
+        this.report(
+          `identity:${agent.key}`,
+          `Agent ${agent.name}'s usage stays out of Pi's totals: its identity ${agent.key} can't be recorded`,
+        );
+        continue;
+      }
       for (const [model, total] of Object.entries(agent.models)) {
         const split = splitModelKey(model);
         if (!split) continue;
@@ -150,13 +179,12 @@ export class UsageRecorder {
         const usage = growth(total, recorded);
         if (!usage) continue;
         try {
-          this.pi.appendUsage({
-            kind: USAGE_KIND,
-            ...split,
-            usage,
-            note: `${agent.name} ${agent.key}`,
-          });
-        } catch {
+          this.pi.appendUsage({ kind: USAGE_KIND, ...split, usage, note });
+        } catch (error) {
+          this.report(
+            "append",
+            `Recording agents' usage in Pi's session failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
           // Pi may have saved it before it failed; the session knows.
           this.tally();
           return;
@@ -166,5 +194,6 @@ export class UsageRecorder {
           combine(usage, recorded, (a, b) => a + b),
         );
       }
+    }
   }
 }

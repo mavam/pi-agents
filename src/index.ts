@@ -40,7 +40,9 @@ export default function agentExtension(pi: ExtensionAPI): void {
   const panel = new AgentPanel(host);
   const focus = new FocusController(host, panel);
   const transcript = new MessageTranscript(pi);
-  const usage = new UsageRecorder(pi);
+  const usage = new UsageRecorder(pi, (problem, ctx) =>
+    notify(ctx, `pi-agents: ${problem}`),
+  );
   // The footer counts Pi's agents: open ones, and closed ones that
   // messaging opens again. Agents that agents spawned belong to their
   // agent, so closed ones drop out.

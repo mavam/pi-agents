@@ -3,6 +3,8 @@ title: Pi 1.8.0 required
 type: breaking
 authors:
   - mavam
+prs:
+  - 139
 created: 2026-12-04T09:14:20.212997Z
 ---
 

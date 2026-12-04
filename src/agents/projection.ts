@@ -3,6 +3,7 @@
  * harness, and keeps settled outcomes of undelivered parent requests.
  */
 
+import type { Usage } from "@earendil-works/pi-ai";
 import {
   AgentDoc,
   type AgentState as DurableAgentState,
@@ -67,6 +68,8 @@ export class Projection {
   private graphRecords: Record<string, GraphRecord> = {};
   private readonly agentInfos = new Map<string, AgentInfo>();
   private readonly graphInfoById = new Map<string, GraphInfo>();
+  /** Each agent's committed usage by model, as of its info. */
+  private readonly modelUsage = new Map<string, Record<string, Usage>>();
   /** Answers that settled interrupted requests, by agent and request ID;
    * entries never change, so neither does a found answer. */
   private readonly resumed = new Map<string, AgentResult>();
@@ -158,6 +161,11 @@ export class Projection {
 
   infos(): Iterable<AgentInfo> {
     return this.agentInfos.values();
+  }
+
+  /** The agent's committed usage by model, keyed `provider/modelId`. */
+  modelUsageOf(id: string): Readonly<Record<string, Usage>> | undefined {
+    return this.modelUsage.get(id);
   }
 
   graphInfos(): Iterable<GraphInfo> {
@@ -329,6 +337,8 @@ export class Projection {
         !isCodemodeModelTool(tool),
     );
     const group = this.graphRecords[record.graph];
+    // Tools' usage has no model; streaming answers aren't committed.
+    if (usage) this.modelUsage.set(id, usage.models as Record<string, Usage>);
     this.agentInfos.set(id, {
       id,
       name: record.name,

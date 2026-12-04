@@ -117,6 +117,9 @@ describe("codemode models", () => {
     await service.wait([info.name]);
     expect(service.get(info.name)?.result?.text).toContain("true");
     expect(service.get(info.name)?.usage.cost).toBeCloseTo(0.0012);
+    // The classifier's usage has no model, so Pi's session can't count it.
+    const usage = service.modelUsage().find((each) => each.name === info.name);
+    expect(Object.keys(usage?.models ?? {})).toEqual(["faux/faux-1"]);
 
     const plain = await service
       .spawnGraph({

@@ -27,9 +27,12 @@ if Pi hadn't saved them, including results returned by a direct wait.
 
 Agents' [usage](./usage.md#usage-and-cost) reaches Pi's session exactly
 once: each usage entry names its agent, so a resumed session records only
-what it lacks, such as usage that agents committed while Pi was closing.
-A forked session keeps the usage its copied history recorded, as Pi does
-for its own answers, and its agents start from nothing.
+what it lacks. Pi records what agents committed as the session closes, so
+print and JSON runs count it too. Usage that agents commit while their
+storage closes, or that a session quit before its agents reopened in the
+background still lacks, counts when you resume the session. A forked
+session keeps the usage its copied history recorded, as Pi does for its
+own answers, and its agents start from nothing.
 
 If agent storage fails, agents pause and Pi tells you. They resume when
 storage reopens. A second failure within a minute leaves them paused until

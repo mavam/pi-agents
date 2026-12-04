@@ -10,6 +10,7 @@ import {
   type Harness,
   LiveDoc,
   UsageDoc,
+  type UsageState,
 } from "@earendil-works/pi-durable";
 import { AGENT_TOOL_NAMES, isCodemodeModelTool } from "../host/tools.js";
 import { CONTEXT, conversationId } from "./context.js";
@@ -166,6 +167,33 @@ export class Projection {
   /** The agent's committed usage by model, keyed `provider/modelId`. */
   modelUsageOf(id: string): Readonly<Record<string, Usage>> | undefined {
     return this.modelUsage.get(id);
+  }
+
+  /** Read the committed usage of the agents again, and of agents read for
+   * the first time, without the rest of their infos. */
+  async refreshModelUsage(ids: readonly string[]): Promise<void> {
+    const targets = new Set(ids);
+    for (const id of Object.keys(this.records))
+      if (!this.modelUsage.has(id)) targets.add(id);
+    for (const id of targets) {
+      if (!this.records[id]) continue;
+      const usage = await this.harness.snapshot(
+        UsageDoc,
+        conversationId(id),
+        CONTEXT,
+      );
+      this.setModelUsage(id, usage);
+    }
+  }
+
+  /** Tools' usage has no model; streaming answers aren't committed. A copy,
+   * as the harness may change its own. */
+  private setModelUsage(id: string, usage: UsageState | undefined): void {
+    if (usage)
+      this.modelUsage.set(
+        id,
+        structuredClone(usage.models) as Record<string, Usage>,
+      );
   }
 
   graphInfos(): Iterable<GraphInfo> {
@@ -337,8 +365,7 @@ export class Projection {
         !isCodemodeModelTool(tool),
     );
     const group = this.graphRecords[record.graph];
-    // Tools' usage has no model; streaming answers aren't committed.
-    if (usage) this.modelUsage.set(id, usage.models as Record<string, Usage>);
+    this.setModelUsage(id, usage);
     this.agentInfos.set(id, {
       id,
       name: record.name,

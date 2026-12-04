@@ -204,6 +204,10 @@ export default function agentExtension(pi: ExtensionAPI): void {
     panel.dispose();
     parent.clear();
     footer.dispose();
+    // Usage committed since the last refresh: print and JSON runs, and
+    // sessions nobody resumes, have no later chance to record it.
+    await host.flushUsage();
+    usage.sync(host.current()?.modelUsage() ?? []);
     transcript.stop();
     usage.stop();
     await host.stop();

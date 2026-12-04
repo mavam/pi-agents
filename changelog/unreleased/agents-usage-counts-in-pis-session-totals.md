@@ -3,6 +3,8 @@ title: Agents' usage counts in Pi's session totals
 type: feature
 authors:
   - mavam
+prs:
+  - 140
 created: 2026-12-04T09:40:05.119966Z
 ---
 

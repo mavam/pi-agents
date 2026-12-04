@@ -33,7 +33,7 @@ import {
   createCodemodeExtension,
 } from "@earendil-works/pi-durable/codemode";
 import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
-import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
+import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import {
   createBashTool,
   createEditTool,
@@ -149,12 +149,12 @@ function adaptReadOnly(
   });
 }
 
-/** Photon, loaded with the first image `read` prepares. */
+/** pi-images, loaded with the first image `read` or tool results prepare. */
 function lazyImages(): ImageProcessor {
   let processor: Promise<ImageProcessor> | undefined;
   return {
     async prepare(bytes, mimeType, limits) {
-      processor ??= createNodePhotonImages();
+      processor ??= createNodePiImages();
       return (await processor).prepare(bytes, mimeType, limits);
     },
   };

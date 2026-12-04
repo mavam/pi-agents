@@ -21,6 +21,7 @@ import {
 import {
   type Component,
   getKeybindings,
+  isKeyRelease,
   matchesKey,
   parseKey,
   type TUI,
@@ -215,6 +216,7 @@ class SplitPaneOverlay<T> implements Component {
   }
 
   handleInput(data: string): void {
+    if (isKeyRelease(data)) return;
     const keybindings = getKeybindings();
     if (keybindings.matches(data, "tui.select.cancel")) {
       this.close();
@@ -235,9 +237,9 @@ class SplitPaneOverlay<T> implements Component {
       this.scroll(1);
     else if (key === "shift+pageUp") this.scroll(-page);
     else if (key === "shift+pageDown") this.scroll(page);
-    else if (keybindings.matches(data, "tui.select.up") || data === "k")
+    else if (keybindings.matches(data, "tui.select.up") || key === "k")
       this.select(items, index - 1);
-    else if (keybindings.matches(data, "tui.select.down") || data === "j")
+    else if (keybindings.matches(data, "tui.select.down") || key === "j")
       this.select(items, index + 1);
     else if (keybindings.matches(data, "tui.select.confirm"))
       this.act("enter", items[index] as T);

@@ -177,6 +177,10 @@ describe("usage", () => {
         if (!delayShutdown) return;
         delayShutdown = false;
         releaseSecond?.();
+        // Even concurrent input during shutdown must not unpause recording.
+        try {
+          pi.sendUserMessage("stray");
+        } catch {}
         // Long enough for the held turn to commit and the refresh timer to run.
         await new Promise((resolve) => setTimeout(resolve, 200));
       });

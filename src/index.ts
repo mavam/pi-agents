@@ -108,18 +108,12 @@ export default function agentExtension(pi: ExtensionAPI): void {
 
   registerMessageRenderers(pi);
   registerMessageEntryRenderer(pi);
-  const resumeUsage = (): void => {
-    if (!usage.resume()) return;
-    host.setUsageHeld(false);
-    const service = host.current();
-    if (service) usage.sync(service.modelUsage());
-  };
-
   // Pi opens the target file before awaiting session_shutdown handlers. Pause
   // usage recording on session_before_switch when replacing with the same file
-  // so no live refresh or twin write lands behind the incoming snapshot while
-  // earlier shutdown handlers run. Any subsequent session activity (or a
-  // non-same-file shutdown) resumes recording if another extension cancels.
+  // so no live refresh or twin write can land behind the incoming snapshot
+  // while earlier shutdown handlers run (even if input arrives meanwhile). If
+  // another extension cancels the switch, a later non-same-file shutdown
+  // resumes and flushes everything.
   pi.on("session_before_switch", (event, ctx) => {
     if (
       sameSessionFile(
@@ -134,7 +128,6 @@ export default function agentExtension(pi: ExtensionAPI): void {
 
   // A steer ends waits for agents, so Pi doesn't hold it back.
   pi.on("input", (event) => {
-    resumeUsage();
     if (event.streamingBehavior === "steer") parent.steer();
     return { action: "continue" };
   });

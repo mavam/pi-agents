@@ -1,0 +1,9 @@
+created: 2026-12-06
+title: Pi 1.8.0 and subagent usage accounting
+intro: >-
+  This release upgrades pi-agents to Pi 1.8.0 and records agents' model usage directly
+  in Pi's session totals. Agents also switch to a faster, lighter image processor
+  and support the stateless Model Context Protocol revision.
+source:
+  mode: sync-stable-queue
+  previous_stable: v0.44.0

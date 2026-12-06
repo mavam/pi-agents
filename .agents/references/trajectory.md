@@ -121,8 +121,8 @@ As prep work before porting to `p4`, decouple `src/agents/extensions.ts`,
 - Do not spend effort chasing low-odds `coding-agent` core hooks unless
   upstream signals interest first.
 - Adopt clean `coding-agent` / `pi-durable` / `pi-tui` unlocks as they ship
-  (e.g., `createNodePiImages()`, `decodePrintableKey()`, and next:
-  `pi.appendUsage()` so Pi's footer and `/session` stats count subagent cost).
+  (e.g., `createNodePiImages()`, `decodePrintableKey()`, and
+  `pi.appendUsage()`).
 - Keep tracking `@earendil-works/pi-durable` releases so `src/agents/` stays
   aligned with `p4`'s substrate.
 
@@ -138,7 +138,7 @@ Revisit and refine these assumptions on every Pi release:
 | **Native MCP in `p4`** | Not built yet; only referenced as a design example for `againWhen` and `str()` tool outputs. | Once an MCP plugin lands in `apps/p4/plugins/`, gate 4 clears and `p4` beats the `coding-agent` twin on shared connections. |
 | **Prompt & skills plugin in `p4`** | `InstructionsKind` and `SkillsKind` are designed in `target-api.md`, but `plugins/prompt` is not ported into `apps/p4/plugins/` yet. | Porting `plugins/prompt` restores gate 1 and gives a concrete reference for an agent-profiles thing kind. |
 | **Sleeping workers & waker (`ERNDL-1414`)** | Workers currently stay alive for the full duration of any Durable sleep. | Server-side waker lets parked graph waits and long-running agents hibernate cleanly. |
-| **Subagent usage in `coding-agent` (`pi.appendUsage()`)** | Newly unlocked in Pi `1.8.0`; `UsageEntry` has no dedup ID across separate storages, and twin-hosted extensions calling `pi.appendUsage()` write to the twin's in-memory session unless forwarded. | If `pi-durable` exposes durable per-call attribution for `UsageDoc.tools` or `coding-agent` adds idempotent usage keys, our accounting simplifies; otherwise a follow-up PR implements delta accounting and twin forwarding. |
+| **Subagent usage in `coding-agent` (`pi.appendUsage()`)** | Shipped in `#140`: committed per-model usage (including helpers and compactions) and twin `pi.appendUsage()` calls now count in Pi's session totals. `UsageDoc.tools` (codemode `classify()` / `generateImages()`) still stays panel-only because `pi-durable` stores tool usage by tool name without model identity while `pi.appendUsage()` requires a provider and model. | If `pi-durable` stores tool usage by model (or `coding-agent` allows model-less `pi.appendUsage()`), codemode model-tool spend can count in Pi's session totals too. |
 | **Codemode parity gaps (`pi-durable` vs `coding-agent`)** | `pi-durable` `1.8.0`'s codemode does not yet forward `sessionId` to `models.classify()` / `models.generateImages()` or the 3rd `{ aspectRatio, size }` argument to `generateImages()`. | Once `pi-durable` adds them, agents' scripts get full parity with Pi's codemode automatically. |
 
 ## Upstream Status Check
@@ -239,9 +239,12 @@ Cover five points:
     `openrouter-images` must switch to `openrouter-chat-images` because
     agents share Pi's model runtime (the saved model store migrates
     automatically).
-  - **Unlocked:** `pi.appendUsage()` lets extensions record subagent model
-    usage into Pi's footer cost and `/session` stats (tracked as a dedicated
-    follow-up PR, including forwarding usage from twin-hosted extensions).
+  - **Unlocked & adopted (`#140`):** `pi.appendUsage()` now records committed
+    subagent model usage (`kind: "pi-agents:subagent"`) and forwards twin
+    extensions' `pi.appendUsage()` calls into Pi's session totals. Remaining
+    upstream gap: `pi-durable`'s `UsageDoc.tools` has no durable model
+    identity, so codemode `classify()` / `generateImages()` usage stays
+    panel-only.
   - Stateless MCP `2026-07-28` (`"protocol": "2026-07-28"`), `mcp.json` JSON
     schema, `decodePrintableKey()` export, `SKILL.md` memory fix, OpenRouter
     `/images` + OpenCode/Baseten decision models in `pi-ai`, and

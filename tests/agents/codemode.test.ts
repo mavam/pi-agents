@@ -121,6 +121,7 @@ describe("codemode models", () => {
     // what tools report: it has no model to record it under.
     const usage = service.modelUsage().find((each) => each.name === info.name);
     expect(Object.keys(usage?.models ?? {})).toEqual(["faux/faux-1"]);
+    expect(usage?.models["faux/faux-1"]?.cost.total).toBe(0);
 
     const plain = await service
       .spawnGraph({

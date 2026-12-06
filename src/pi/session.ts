@@ -31,7 +31,7 @@ import { createAgentExtensions } from "../agents/extensions.js";
 import type { HarnessReport } from "../agents/failures.js";
 import type { Parent } from "../agents/parent.js";
 import { AgentService } from "../agents/service.js";
-import { AgentError } from "../agents/types.js";
+import { AgentError, type AgentModelUsage } from "../agents/types.js";
 import { SkillCatalog } from "../catalog/skills.js";
 import type { AgentHooks } from "../hooks.js";
 import { type AgentHarness, openAgentHarness } from "../host/harness.js";
@@ -92,6 +92,8 @@ export class SessionHost {
   private pruned = false;
   /** Whether the open storage persists, so a failure can reopen it. */
   private persistent = false;
+  /** Whether forwarded twin usage may still append to Pi's session. */
+  private acceptUsage = true;
   /** Bumped by session start and shutdown, which end recoveries. */
   private epoch = 0;
   /** Closes in progress, in order; opening waits for them. */
@@ -119,6 +121,7 @@ export class SessionHost {
   /** Session start: remember the context and resume existing agents. */
   async start(ctx: ExtensionContext): Promise<void> {
     this.epoch++;
+    this.acceptUsage = true;
     this.failedAt = undefined;
     this.ctx = ctx;
     this.sessionId = ctx.sessionManager.getSessionId();
@@ -414,6 +417,7 @@ export class SessionHost {
   /** Record usage in Pi's session; never throws into the extension that
    * recorded it. */
   private appendUsage(record: UsageRecord): void {
+    if (!this.acceptUsage) return;
     try {
       this.options.appendUsage?.(record);
     } catch (error) {
@@ -436,23 +440,28 @@ export class SessionHost {
   }
 
   /**
-   * Before shutdown: bring the open agents' committed usage up to date, so
-   * the session can record it before it closes. Agents still opening are
-   * left alone: waiting for them would resume their work on the way out,
-   * and their usage reaches the session when it resumes. Never throws.
+   * Session shutdown: fence any opening harness or recovery synchronously,
+   * optionally flush usage of agents that were already open, then pause
+   * agents and release the storage. Agents still opening are left alone so
+   * shutdown never resumes their work on the way out.
    */
-  async flushUsage(): Promise<void> {
-    try {
-      await this.service?.flushUsage();
-    } catch (error) {
-      this.report(error);
-    }
-  }
-
-  /** Session shutdown: pause agents and release the storage. A recovery
-   * underway stops instead of reopening. */
-  async stop(): Promise<void> {
+  async stop(
+    options: {
+      beforeClose?: (usage: readonly AgentModelUsage[]) => void;
+      muteUsage?: boolean;
+    } = {},
+  ): Promise<void> {
     this.epoch++;
+    if (options.muteUsage) this.acceptUsage = false;
+    const open = this.service;
+    if (open && options.beforeClose) {
+      try {
+        await open.flushUsage();
+        options.beforeClose(open.modelUsage());
+      } catch (error) {
+        this.report(error);
+      }
+    }
     // Without a recovery or an open underway, the harness leaves at once,
     // so a use right after this call opens a new one.
     if (this.recovering) await this.recovering;

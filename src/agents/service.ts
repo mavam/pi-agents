@@ -385,7 +385,12 @@ export class AgentService {
     const run = this.refreshChain.then(async () => {
       if (this.closed) return;
       await this.projection.reload();
-      await this.projection.refreshModelUsage(this.observer.dirtyIds());
+      // Read every agent's UsageDoc instead of relying on observer.dirtyIds():
+      // the refresh timer may drain dirtyIds() while this flush waits for an
+      // earlier refresh, enqueueing those agents' refresh behind us.
+      await this.projection.refreshModelUsage(
+        Object.keys(this.projection.agents()),
+      );
     });
     this.refreshChain = run.catch(() => {});
     return run;

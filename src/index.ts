@@ -4,6 +4,8 @@
  * parent tools, and the TUI surfaces.
  */
 
+import * as fs from "node:fs";
+import * as path from "node:path";
 import type {
   ExtensionAPI,
   ExtensionContext,
@@ -26,6 +28,26 @@ import { FocusController } from "./ui/focus.js";
 import { FancyFooterReporter } from "./ui/footer.js";
 import { statusOf } from "./ui/format.js";
 import { AgentPanel } from "./ui/panel.js";
+
+function canonicalPath(file: string): string {
+  try {
+    return fs.realpathSync.native(file);
+  } catch {
+    return path.resolve(file);
+  }
+}
+
+/** Whether two session file paths point to the same session file. */
+function sameSessionFile(
+  current: string | undefined,
+  target: string | undefined,
+): boolean {
+  return (
+    current !== undefined &&
+    target !== undefined &&
+    canonicalPath(current) === canonicalPath(target)
+  );
+}
 
 export default function agentExtension(pi: ExtensionAPI): void {
   const parent = new PiParent(pi);
@@ -204,12 +226,26 @@ export default function agentExtension(pi: ExtensionAPI): void {
     panel.dispose();
     parent.clear();
     footer.dispose();
-    // Usage committed since the last refresh: print and JSON runs, and
-    // sessions nobody resumes, have no later chance to record it.
-    await host.flushUsage();
-    usage.sync(host.current()?.modelUsage() ?? []);
     transcript.stop();
-    usage.stop();
-    await host.stop();
+    // Pi opens the target file before shutting down the outgoing session.
+    // When both are the same file (e.g. switching back to the current session),
+    // appending here would land behind the incoming session's snapshot and
+    // count twice when the incoming session starts.
+    const replacingSameFile = sameSessionFile(
+      ctx.sessionManager.getSessionFile(),
+      event.targetSessionFile,
+    );
+    if (replacingSameFile) {
+      usage.stop();
+      await host.stop({ muteUsage: true });
+    } else {
+      await host.stop({
+        beforeClose: (agents) => {
+          usage.sync(agents);
+          usage.stop();
+        },
+      });
+      usage.stop();
+    }
   });
 }

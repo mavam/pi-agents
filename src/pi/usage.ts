@@ -2,7 +2,7 @@
  * Agents' model usage in Pi's session, which counts it in its totals: the
  * footer's tokens and cost, `/session`, and its breakdown by model, under
  * the models agents requested. Usage reaches the session once agent
- * storage committed it, as `subagent` usage entries: one per agent and
+ * storage committed it, as `pi-agents:subagent` usage entries: one per agent and
  * model whenever its usage grew. Answers that still stream count once
  * committed.
  *
@@ -14,7 +14,7 @@
  * goes missing. A Pi session forked from another copies its entries, while
  * its agents start over in a new store, whose identities differ.
  *
- *   { kind: "subagent", provider: "openrouter",
+ *   { kind: "pi-agents:subagent", provider: "openrouter",
  *     model: "anthropic/claude-sonnet-4", note: "scout 3@1718000000000" }
  *
  * Usage that agents' tools return with their results, such as their
@@ -29,7 +29,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import type { AgentModelUsage } from "../agents/types.js";
 
-export const USAGE_KIND = "subagent";
+export const USAGE_KIND = "pi-agents:subagent";
 
 /** The agent's identity at the end of a usage entry's note. */
 const IDENTITY = /(?:^|\s)([^\s@]+@\d+)$/;
@@ -187,7 +187,11 @@ export class UsageRecorder {
           );
           // Pi may have saved it before it failed; the session knows.
           this.tally();
-          return;
+          // If the entry landed (e.g. a listener threw after saving), keep
+          // recording the remaining slots; otherwise stop retrying now.
+          if (!this.ctx || growth(total, this.recorded.get(key)) !== undefined)
+            return;
+          continue;
         }
         this.recorded.set(
           key,

@@ -27,8 +27,10 @@ if Pi hadn't saved them, including results returned by a direct wait.
 
 Agents' [usage](./usage.md#usage-and-cost) reaches Pi's session exactly
 once: each usage entry names its agent, so a resumed session records only
-what it lacks. Pi records what agents committed as the session closes, so
-print and JSON runs count it too. Usage that agents commit while their
+what it lacks. Pi records what agents committed as the session closes, so saved
+session totals (including print and JSON runs with a session file) count
+it too; JSON stdout unsubscribes before shutdown, and `--no-session` has
+no file afterward. Usage that agents commit while their
 storage closes, or that a session quit before its agents reopened in the
 background still lacks, counts when you resume the session. A forked
 session keeps the usage its copied history recorded, as Pi does for its
@@ -51,12 +53,12 @@ inactive stores remain.
 Pi's session records agents' model usage as usage entries, which Pi counts
 in its totals and extensions can read, for example to enforce a budget.
 Whenever an agent's committed usage of a model grows, pi-agents appends one
-entry of kind `subagent` with that growth, so an agent's entries add up to
-its usage. Shortened, without the `id`, `parentId`, and `timestamp` that
-Pi adds to every entry:
+entry of kind `pi-agents:subagent` with that growth, so an agent's entries
+add up to its usage. Shortened, without the `id`, `parentId`, and
+`timestamp` that Pi adds to every entry:
 
 ```json
-{"type":"usage","kind":"subagent","provider":"openrouter","model":"anthropic/claude-sonnet-4","usage":{"input":1200,"output":80,"cacheRead":0,"cacheWrite":0,"totalTokens":1280,"cost":{"input":0.0036,"output":0.0012,"cacheRead":0,"cacheWrite":0,"total":0.0048}},"note":"scout 3@1765000000000"}
+{"type":"usage","kind":"pi-agents:subagent","provider":"openrouter","model":"anthropic/claude-sonnet-4","usage":{"input":1200,"output":80,"cacheRead":0,"cacheWrite":0,"totalTokens":1280,"cost":{"input":0.0036,"output":0.0012,"cacheRead":0,"cacheWrite":0,"total":0.0048}},"note":"scout 3@1765000000000"}
 ```
 
 The note names the agent and ends with its identity, its ID and creation

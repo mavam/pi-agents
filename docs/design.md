@@ -196,6 +196,40 @@ Pi's session and agent storage are separate, so result delivery is
 This does not guarantee exactly-once tool effects. See
 [durability](./architecture.md#durability) for recovery behavior.
 
+## Usage
+
+What agents spend belongs to the session that started them, so Pi's
+totals count it like the session's own spend: by model, which keeps Pi's
+breakdown by model true. Only committed usage counts. A streaming answer's
+usage can still change or vanish with an interrupt or a crash, while
+committed usage only grows, so recording its growth never has to take
+anything back.
+
+Usage, unlike results, reaches Pi's session **exactly once**, although no
+commit covers both stores either. Each usage entry names its agent, so
+the session's entries alone say how much of each agent's usage the session
+holds, on any branch. After a restart or a crash, the session records what
+it lacks: an entry exists or it doesn't, and no second record, which a
+crash could separate from it, says what was recorded. Identities include
+the agent's creation time, as delivery identities do, because a forked
+session copies its entries while its agents start over in a new store.
+Recording growth rather than single answers needs no identity per answer,
+and catching up after Pi was closed takes one entry per agent and model.
+
+The session records committed usage once more as it closes, since a
+single-shot run or a session nobody resumes has no later chance. Only
+reading usage happens then, so closing does no other work, and agents
+still opening are left alone, as waiting for them would resume their work
+on the way out. What agents commit after it, while their storage closes,
+waits for the session's next start.
+
+Agent storage keeps the usage that tools return with their results, such
+as that of scripts' model calls, by tool, without the model. Pi counts
+such usage when its own tools report it, but an extension can record usage
+in Pi's session only under a provider and a model, and attributing it to
+another model would misstate that model's spend. So Pi's totals leave it
+out; the panel still counts it.
+
 ## Working-agent cap
 
 The optional cap limits active agents rather than individual requests.
@@ -239,7 +273,14 @@ that appear or disappear later still update every agent's selection.
 
 The twin is separate from the user's session: it connects to the servers
 again and never shares the user's conversation, UI, or session-only
-changes. Every agent gets all of its own tools: choosing among them would be
+changes. The one exception is usage its extensions record in its session
+with `pi.appendUsage()`, such as that of a model a tool calls: the user
+paid for it, and the twin's session keeps nothing, so it reaches the
+user's session as the extension records it, as if the extension ran
+there. Usage a tool returns with its result belongs to the call, like that
+of any tool: it counts toward the calling agent's usage.
+
+Every agent gets all of its own tools: choosing among them would be
 policy, and an allowlist that named them would break as servers connect and
 change. A shared extension tool that overrides a built-in name (such as a
 custom `read` or `grep`) still follows that built-in's allowlist slot, so
@@ -321,3 +362,5 @@ contexts as markers, like Pi's own transcript.
   reuse a group created before a crash.
 - Forking agents, a daemon or CLI, agents shared across sessions, and model
   changes for running agents.
+- Counting the usage that tools return in Pi's totals, which needs agent
+  storage to keep the model each call requested.

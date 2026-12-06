@@ -7,7 +7,8 @@
  * not Pi's connections.
  *
  * The twin only hosts tools: it never prompts a model, has no UI, and keeps
- * its session in memory.
+ * its session in memory. Only the usage its extensions record with
+ * `pi.appendUsage()` leaves it, for Pi's session: the user paid for it.
  */
 
 import * as fs from "node:fs";
@@ -30,6 +31,7 @@ import {
   type ToolCallEventResult,
   type ToolDefinition,
   type ToolInfo,
+  type UsageRecord,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
@@ -111,6 +113,9 @@ export interface ToolTwinOptions {
   onProblem: (message: string) => void;
   /** How long to wait for a connecting MCP server when needed. */
   startupWaitMs?: number;
+  /** Usage an extension records with `pi.appendUsage()`, when it does;
+   * the twin's session would lose it. */
+  onUsage?: (record: UsageRecord) => void;
 }
 
 function message(error: unknown): string {
@@ -783,6 +788,22 @@ export class ToolTwin {
       sessionManager: SessionManager.inMemory(cwd),
       noTools: "builtin",
     });
+    // Before binding, which starts the extensions.
+    const { onUsage } = options;
+    if (onUsage)
+      session.subscribe((event) => {
+        if (event.type !== "entry_appended" || event.entry.type !== "usage")
+          return;
+        const { kind, provider, model, usage, note } = event.entry;
+        // The twin's session keeps its own.
+        onUsage({
+          kind,
+          provider,
+          model,
+          usage: structuredClone(usage),
+          ...(note ? { note } : {}),
+        });
+      });
     await session.bindExtensions({
       onError: (error) =>
         onProblem(

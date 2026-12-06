@@ -4,6 +4,8 @@
  * parent tools, and the TUI surfaces.
  */
 
+import * as fs from "node:fs";
+import * as path from "node:path";
 import type {
   ExtensionAPI,
   ExtensionContext,
@@ -21,14 +23,38 @@ import {
   MessageTranscript,
   registerMessageEntryRenderer,
 } from "./pi/transcript.js";
+import { UsageRecorder } from "./pi/usage.js";
 import { FocusController } from "./ui/focus.js";
 import { FancyFooterReporter } from "./ui/footer.js";
 import { statusOf } from "./ui/format.js";
 import { AgentPanel } from "./ui/panel.js";
 
+function canonicalPath(file: string): string {
+  try {
+    return fs.realpathSync.native(file);
+  } catch {
+    return path.resolve(file);
+  }
+}
+
+/** Whether two session file paths point to the same session file. */
+function sameSessionFile(
+  current: string | undefined,
+  target: string | undefined,
+): boolean {
+  return (
+    current !== undefined &&
+    target !== undefined &&
+    canonicalPath(current) === canonicalPath(target)
+  );
+}
+
 export default function agentExtension(pi: ExtensionAPI): void {
   const parent = new PiParent(pi);
-  const host = new SessionHost(parent, { events: pi.events });
+  const host = new SessionHost(parent, {
+    events: pi.events,
+    appendUsage: (record) => pi.appendUsage(record),
+  });
   const state = new AgentStatePublisher(
     pi.events,
     () => host.current()?.list() ?? [],
@@ -36,6 +62,9 @@ export default function agentExtension(pi: ExtensionAPI): void {
   const panel = new AgentPanel(host);
   const focus = new FocusController(host, panel);
   const transcript = new MessageTranscript(pi);
+  const usage = new UsageRecorder(pi, (problem, ctx) =>
+    notify(ctx, `pi-agents: ${problem}`),
+  );
   // The footer counts Pi's agents: open ones, and closed ones that
   // messaging opens again. Agents that agents spawned belong to their
   // agent, so closed ones drop out.
@@ -73,10 +102,37 @@ export default function agentExtension(pi: ExtensionAPI): void {
     // Messages sent before messaging was turned off still get their cards,
     // also those a crash left behind and the service delivers at start.
     transcript.sync(host.current()?.messages() ?? []);
+    // Pi's session totals count what agents used, once committed.
+    usage.sync(host.current()?.modelUsage() ?? []);
   });
 
   registerMessageRenderers(pi);
   registerMessageEntryRenderer(pi);
+  // Pi opens the target file before awaiting session_shutdown handlers. Pause
+  // usage recording on session_before_switch when replacing with the same file
+  // so no live refresh or twin write can land behind the incoming snapshot
+  // while earlier shutdown handlers run (even if input arrives meanwhile). If
+  // another extension cancels the switch, a later non-same-file shutdown
+  // resumes and flushes everything.
+  pi.on("session_before_switch", (event, ctx) => {
+    // Flush anything held across a previously cancelled same-file switch
+    // before Pi snapshots the target file.
+    if (usage.resume()) {
+      const service = host.current();
+      if (service) usage.sync(service.modelUsage());
+    }
+    host.setUsageHeld(false);
+    if (
+      sameSessionFile(
+        ctx.sessionManager.getSessionFile(),
+        event.targetSessionFile,
+      )
+    ) {
+      usage.pause();
+      host.setUsageHeld(true);
+    }
+  });
+
   // A steer ends waits for agents, so Pi doesn't hold it back.
   pi.on("input", (event) => {
     if (event.streamingBehavior === "steer") parent.steer();
@@ -138,6 +194,7 @@ export default function agentExtension(pi: ExtensionAPI): void {
     focus.install(ctx);
     panel.update(ctx);
     transcript.start(ctx);
+    usage.start(ctx);
     const sessionId = ctx.sessionManager.getSessionId();
     const restored = host.start(ctx);
     const generation = host.generation;
@@ -195,6 +252,26 @@ export default function agentExtension(pi: ExtensionAPI): void {
     parent.clear();
     footer.dispose();
     transcript.stop();
-    await host.stop();
+    // Pi opens the target file before shutting down the outgoing session.
+    // When both are the same file (e.g. switching back to the current session),
+    // appending here would land behind the incoming session's snapshot and
+    // count twice when the incoming session starts.
+    const replacingSameFile = sameSessionFile(
+      ctx.sessionManager.getSessionFile(),
+      event.targetSessionFile,
+    );
+    if (replacingSameFile) {
+      usage.stop();
+      await host.stop({ muteUsage: true });
+    } else {
+      usage.resume();
+      await host.stop({
+        beforeClose: (agents) => {
+          usage.sync(agents);
+          usage.stop();
+        },
+      });
+      usage.stop();
+    }
   });
 }

@@ -3,12 +3,14 @@
  * harness, and keeps settled outcomes of undelivered parent requests.
  */
 
+import type { Usage } from "@earendil-works/pi-ai";
 import {
   AgentDoc,
   type AgentState as DurableAgentState,
   type Harness,
   LiveDoc,
   UsageDoc,
+  type UsageState,
 } from "@earendil-works/pi-durable";
 import { AGENT_TOOL_NAMES, isCodemodeModelTool } from "../host/tools.js";
 import { CONTEXT, conversationId } from "./context.js";
@@ -67,6 +69,8 @@ export class Projection {
   private graphRecords: Record<string, GraphRecord> = {};
   private readonly agentInfos = new Map<string, AgentInfo>();
   private readonly graphInfoById = new Map<string, GraphInfo>();
+  /** Each agent's committed usage by model, as of its info. */
+  private readonly modelUsage = new Map<string, Record<string, Usage>>();
   /** Answers that settled interrupted requests, by agent and request ID;
    * entries never change, so neither does a found answer. */
   private readonly resumed = new Map<string, AgentResult>();
@@ -158,6 +162,38 @@ export class Projection {
 
   infos(): Iterable<AgentInfo> {
     return this.agentInfos.values();
+  }
+
+  /** The agent's committed usage by model, keyed `provider/modelId`. */
+  modelUsageOf(id: string): Readonly<Record<string, Usage>> | undefined {
+    return this.modelUsage.get(id);
+  }
+
+  /** Read the committed usage of the agents again, and of agents read for
+   * the first time, without the rest of their infos. */
+  async refreshModelUsage(ids: readonly string[]): Promise<void> {
+    const targets = new Set(ids);
+    for (const id of Object.keys(this.records))
+      if (!this.modelUsage.has(id)) targets.add(id);
+    for (const id of targets) {
+      if (!this.records[id]) continue;
+      const usage = await this.harness.snapshot(
+        UsageDoc,
+        conversationId(id),
+        CONTEXT,
+      );
+      this.setModelUsage(id, usage);
+    }
+  }
+
+  /** Tools' usage has no model; streaming answers aren't committed. A copy,
+   * as the harness may change its own. */
+  private setModelUsage(id: string, usage: UsageState | undefined): void {
+    if (usage)
+      this.modelUsage.set(
+        id,
+        structuredClone(usage.models) as Record<string, Usage>,
+      );
   }
 
   graphInfos(): Iterable<GraphInfo> {
@@ -329,6 +365,7 @@ export class Projection {
         !isCodemodeModelTool(tool),
     );
     const group = this.graphRecords[record.graph];
+    this.setModelUsage(id, usage);
     this.agentInfos.set(id, {
       id,
       name: record.name,

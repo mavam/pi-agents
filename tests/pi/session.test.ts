@@ -156,9 +156,15 @@ describe("storage failures", () => {
     });
     await fail();
     await until(() => reopening);
-    const stopping = host.stop();
+    let flushed = false;
+    const stopping = host.stop({
+      beforeClose: () => {
+        flushed = true;
+      },
+    });
     release();
     await stopping;
+    expect(flushed).toBe(false);
     expect(published).toBe(false);
     expect(host.current()).toBeUndefined();
     expect(lockHolder(directory)).toBeUndefined();

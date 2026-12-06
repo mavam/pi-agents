@@ -192,6 +192,21 @@ describe("spawning", () => {
     expect(service.get("lead.scout")?.owner).toBe(graph.nodes[0]?.agentId);
   });
 
+  test("model usage covers the agents that agents spawned", async () => {
+    const service = await open();
+    await service.spawnGraph({
+      agents: [lead(spawnJob([{ name: "scout", job: "look around" }]))],
+    });
+    await resultOf(service, "lead");
+    const agents = ["lead", "lead.scout"].map((name) => service.get(name));
+    const usage = service.modelUsage();
+    expect(usage.map((each) => each.key)).toEqual(
+      agents.map((agent) => `${agent?.id}@${agent?.createdAt}`),
+    );
+    for (const each of usage)
+      expect(each.models["faux/faux-1"]?.totalTokens).toBeGreaterThan(0);
+  });
+
   test("a parent's message settles with the answer after the results it asked for", async () => {
     const service = await open();
     await service.spawnGraph({ agents: [lead("idle")] });

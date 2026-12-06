@@ -25,12 +25,13 @@ import {
   type ExtensionContext,
   getAgentDir,
   SettingsManager,
+  type UsageRecord,
 } from "@earendil-works/pi-coding-agent";
 import { createAgentExtensions } from "../agents/extensions.js";
 import type { HarnessReport } from "../agents/failures.js";
 import type { Parent } from "../agents/parent.js";
 import { AgentService } from "../agents/service.js";
-import { AgentError } from "../agents/types.js";
+import { AgentError, type AgentModelUsage } from "../agents/types.js";
 import { SkillCatalog } from "../catalog/skills.js";
 import type { AgentHooks } from "../hooks.js";
 import { type AgentHarness, openAgentHarness } from "../host/harness.js";
@@ -62,6 +63,9 @@ const REOPEN_INTERVAL_MS = 60_000;
 
 export interface SessionHostOptions {
   events?: Pick<ExtensionAPI["events"], "emit">;
+  /** Records usage in Pi's session, such as what the tool twin's
+   * extensions record. */
+  appendUsage?: (record: UsageRecord) => void;
   /** Tests only: open the storage of a directory, or memory without one. */
   openStorage?: (directory: string | undefined) => Promise<Storage>;
 }
@@ -88,6 +92,11 @@ export class SessionHost {
   private pruned = false;
   /** Whether the open storage persists, so a failure can reopen it. */
   private persistent = false;
+  /** Whether forwarded twin usage may still append to Pi's session. */
+  private acceptUsage = true;
+  /** Hold twin usage while a same-file session switch is in flight. */
+  private usageHeld = false;
+  private readonly heldUsage: UsageRecord[] = [];
   /** Bumped by session start and shutdown, which end recoveries. */
   private epoch = 0;
   /** Closes in progress, in order; opening waits for them. */
@@ -115,6 +124,9 @@ export class SessionHost {
   /** Session start: remember the context and resume existing agents. */
   async start(ctx: ExtensionContext): Promise<void> {
     this.epoch++;
+    this.acceptUsage = true;
+    this.usageHeld = false;
+    this.heldUsage.length = 0;
     this.failedAt = undefined;
     this.ctx = ctx;
     this.sessionId = ctx.sessionManager.getSessionId();
@@ -275,6 +287,8 @@ export class SessionHost {
           extensions: twinExtensions.value,
           trusted,
           onProblem: (problem) => this.report(new Error(problem)),
+          // The extensions spent it for this session, as if they ran in it.
+          onUsage: (record) => this.appendUsage(record),
         },
       });
       service = await AgentService.start({
@@ -405,6 +419,31 @@ export class SessionHost {
     }
   }
 
+  /** Hold or release forwarded twin usage across a same-file switch. */
+  setUsageHeld(held: boolean): void {
+    this.usageHeld = held;
+    if (!held && this.acceptUsage) this.flushHeldUsage();
+  }
+
+  private flushHeldUsage(): void {
+    for (const record of this.heldUsage.splice(0)) this.appendUsage(record);
+  }
+
+  /** Record usage in Pi's session; never throws into the extension that
+   * recorded it. */
+  private appendUsage(record: UsageRecord): void {
+    if (!this.acceptUsage) return;
+    if (this.usageHeld) {
+      this.heldUsage.push(record);
+      return;
+    }
+    try {
+      this.options.appendUsage?.(record);
+    } catch (error) {
+      this.report(new Error(`Recording usage failed: ${message(error)}`));
+    }
+  }
+
   /** Report a failure; never throws, as it often runs in error handlers. */
   private report(error: unknown): void {
     notify(this.ctx, `pi-agents: ${message(error)}`);
@@ -419,10 +458,35 @@ export class SessionHost {
     for (const listener of this.listeners) listener();
   }
 
-  /** Session shutdown: pause agents and release the storage. A recovery
-   * underway stops instead of reopening. */
-  async stop(): Promise<void> {
+  /**
+   * Session shutdown: fence any opening harness or recovery synchronously,
+   * optionally flush usage of agents that were already open, then pause
+   * agents and release the storage. Agents still opening are left alone so
+   * shutdown never resumes their work on the way out.
+   */
+  async stop(
+    options: {
+      beforeClose?: (usage: readonly AgentModelUsage[]) => void;
+      muteUsage?: boolean;
+    } = {},
+  ): Promise<void> {
     this.epoch++;
+    if (options.muteUsage) {
+      this.acceptUsage = false;
+      this.usageHeld = false;
+      this.heldUsage.length = 0;
+    } else if (this.usageHeld) {
+      this.setUsageHeld(false);
+    }
+    const open = this.service;
+    if (open && options.beforeClose) {
+      try {
+        await open.flushUsage();
+        options.beforeClose(open.modelUsage());
+      } catch (error) {
+        this.report(error);
+      }
+    }
     // Without a recovery or an open underway, the harness leaves at once,
     // so a use right after this call opens a new one.
     if (this.recovering) await this.recovering;

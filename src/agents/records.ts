@@ -223,6 +223,11 @@ export function answerDeliveryId(
   return `agent:${agentId}@${record.createdAt}:entry:${entryId}`;
 }
 
+/** An agent itself, such as in the parent's usage entries. */
+export function agentKey(agentId: string, record: AgentRecord): string {
+  return `${agentId}@${record.createdAt}`;
+}
+
 /** One failed request. */
 export function failureDeliveryId(
   agentId: string,

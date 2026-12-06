@@ -100,9 +100,10 @@ As prep work before porting to `p4`, decouple `src/agents/extensions.ts`,
   `AgentKind.setModel` / `AgentKind.moveLocation` before dispatching its first
   message.
 - **Native sender attribution:** `OpenHarness.submit()` writes `harness.input`
-  entries carrying `InputAuthor` (`person`, `agent`, or `subagent`) and
-  prepends server-generated `<sender .../>` blocks. Aligning peer messages and
-  subagent reports with `InputAuthor` avoids duplicating attribution logic.
+  entries carrying `InputAuthor` (`person`, `agent`, or `subagent` with
+  `outcome: "answered" | "failed"`) and prepends worker-harness-generated
+  `<sender .../>` blocks. Subagent reports map directly to `InputAuthor`,
+  whereas arbitrary peer-to-peer messages need their own author/entry design.
 - **Per-session boundary:** `p4` forbids one session's worker from reaching
   another session's worker (`SessionAccess`), which matches `pi-agents`'s
   current per-session scope; cross-session orchestration waits on upstream
@@ -133,7 +134,7 @@ Revisit and refine these assumptions on every Pi release:
 |---|---|---|
 | **Built-in `p4` subagents (`ERNDL-1266`)** | Single `subagent` tool (`subagents.tools`), flat named background conversations, no DAGs, peer messaging, recursive budgets, or profiles. | If `ERNDL-1266` adds DAGs/messaging or keeps `sessions.subagents` closed to external plugins. |
 | **External plugin access to `AgentKind.conversations`** | Currently base-internal (`sessions.subagents`, first plugin wins). | Opening the registry (or a supported hook/replacement pattern) unlocks prototyping `pi-agents` on `p4`. |
-| **`p4` terminal / TUI story** | Web + desktop WebView shells (`p3-mac`, `p3-windows`) only; no TUI on the roadmap. | If `p4` ships a TUI, `p4`-native successor becomes viable; otherwise `pi-agents` stays dual-target for CLI users. |
+| **`p4` terminal / TUI story** | Web + macOS WebView shell (`p3-mac`); `p3-windows` still shows a stand-in page, and no TUI is on the roadmap. | If `p4` ships a TUI, `p4`-native successor becomes viable; otherwise `pi-agents` stays dual-target for CLI users. |
 | **Native MCP in `p4`** | Not built yet; only referenced as a design example for `againWhen` and `str()` tool outputs. | Once an MCP plugin lands in `apps/p4/plugins/`, gate 4 clears and `p4` beats the `coding-agent` twin on shared connections. |
 | **Prompt & skills plugin in `p4`** | `InstructionsKind` and `SkillsKind` are designed in `target-api.md`, but `plugins/prompt` is not ported into `apps/p4/plugins/` yet. | Porting `plugins/prompt` restores gate 1 and gives a concrete reference for an agent-profiles thing kind. |
 | **Sleeping workers & waker (`ERNDL-1414`)** | Workers currently stay alive for the full duration of any Durable sleep. | Server-side waker lets parked graph waits and long-running agents hibernate cleanly. |
@@ -221,8 +222,10 @@ Cover five points:
     SQLite/StoreStorage, lone-surrogate/NUL checks) did not affect `pi-agents`
     (`openNodeJsonlStorage` uses `NodeExecutionEnv`, and all doc/task/request
     IDs are generated ASCII).
-  - Added `@earendil-works/pi-durable/images/pi-images` (`createNodePiImages`,
-    ~7× faster and ~12× lower peak RAM than Photon with idle drop).
+  - Added `@earendil-works/pi-durable/images/pi-images` (`createPiImages`)
+    and `/images/pi-images/node` (`createNodePiImages`, ~7× faster and ~12×
+    lower peak RAM than Photon on upstream's 12 MP JPEG benchmark, with idle
+    drop).
   - Fixed `Harness.observeConversation()` / `observeTaskGraph()` first-revision
     retention (`ERNDL-1289`), `codemode` warning on truncated nested text
     from schema-less tools (`#12594`), `JsonlStorage` `fsync` directory
@@ -230,8 +233,12 @@ Cover five points:
 - **`packages/coding-agent` / `pi-ai` / `pi-mcp` / `pi-codemode` / `pi-tui` (`1.8.0`):**
   - Audited breaking changes (`getShellConfig()` Windows `commandTransport: "env"`,
     `SessionManager.open(path)` directory behavior, `openrouter-images` API
-    rename): none affect `pi-agents` (we do not call `getShellConfig()`, and
-    `twin.ts` uses `SessionManager.inMemory()`).
+    rename): no `pi-agents` code changes are needed (we do not call
+    `getShellConfig()`, and `twin.ts` uses `SessionManager.inMemory()`),
+    though users with custom `models.json` chat-completions image entries on
+    `openrouter-images` must switch to `openrouter-chat-images` because
+    agents share Pi's model runtime (the saved model store migrates
+    automatically).
   - **Unlocked:** `pi.appendUsage()` lets extensions record subagent model
     usage into Pi's footer cost and `/session` stats (tracked as a dedicated
     follow-up PR, including forwarding usage from twin-hosted extensions).
@@ -243,8 +250,9 @@ Cover five points:
     forwarding and `{ aspectRatio, size }` for `models.classify()` /
     `models.generateImages()`.
 - **Platform shift (`apps/p3` -> `apps/p4`):**
-  - **`apps/p3` (Pi Roam) was deleted** in `14a5a08fe` (`2026-12-04`; last
-    commit with `p3` is `203feefb9`) and replaced by **`apps/p4`** (started as
+  - **`apps/p3` (Pi Roam) was deleted** in `14a5a08fe` (`2026-12-04`;
+    `203feefb9` was the last commit to modify `apps/p3`, and `881bfe1ae` is
+    the final commit containing it) and replaced by **`apps/p4`** (started as
     a verbatim copy of `p3`'s base in `614cf8d33`; 19 built-in plugins:
     `admin`, `backup`, `chrome`, `coding`, `control`, `environments`,
     `harness`, `home`, `host-bridge`, `layout`, `notes`, `providers`,
@@ -257,10 +265,11 @@ Cover five points:
     1. Core harness & prompts: **partial** (harness, tools, providers,
        environments, sessions, and `codemode` built; `plugins/prompt` not
        ported yet).
-    2. Daily-driver surface: **met on web/desktop** (`coding` app with
+    2. Daily-driver surface: **met on web/macOS** (`coding` app with
        projects/rail/flat settings, `home` launcher, `admin` Super Admin +
-       `layout` pane grid, multi-author `transcript` + `Composer`,
-       macOS/Windows WebView shells); still **no TUI**.
+       `layout` pane grid, multi-author `transcript` + `Composer`, macOS
+       WebView shell; `p3-windows` still shows a stand-in page); still **no
+       TUI**.
     3. Native subagents & codemode: **partial** (`codemode` is now built in
        `plugins/harness/codemode.ts` and `InputAuthor` / `AgentKind` prepare
        for subagents, but `ERNDL-1266` subagents plugin is still planned;

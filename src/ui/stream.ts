@@ -295,7 +295,7 @@ class MessageStreamView implements Component {
       this.close(target.open);
       return;
     } else if (keybindings.matches(data, "tui.editor.deleteCharBackward")) {
-      this.query = this.query.slice(0, -1);
+      this.query = [...this.query].slice(0, -1).join("");
     } else {
       const text = printableText(data);
       if (text !== undefined) {

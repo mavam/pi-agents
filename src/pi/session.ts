@@ -94,6 +94,9 @@ export class SessionHost {
   private persistent = false;
   /** Whether forwarded twin usage may still append to Pi's session. */
   private acceptUsage = true;
+  /** Hold twin usage while a same-file session switch is in flight. */
+  private usageHeld = false;
+  private readonly heldUsage: UsageRecord[] = [];
   /** Bumped by session start and shutdown, which end recoveries. */
   private epoch = 0;
   /** Closes in progress, in order; opening waits for them. */
@@ -122,6 +125,8 @@ export class SessionHost {
   async start(ctx: ExtensionContext): Promise<void> {
     this.epoch++;
     this.acceptUsage = true;
+    this.usageHeld = false;
+    this.heldUsage.length = 0;
     this.failedAt = undefined;
     this.ctx = ctx;
     this.sessionId = ctx.sessionManager.getSessionId();
@@ -414,10 +419,24 @@ export class SessionHost {
     }
   }
 
+  /** Hold or release forwarded twin usage across a same-file switch. */
+  setUsageHeld(held: boolean): void {
+    this.usageHeld = held;
+    if (!held && this.acceptUsage) this.flushHeldUsage();
+  }
+
+  private flushHeldUsage(): void {
+    for (const record of this.heldUsage.splice(0)) this.appendUsage(record);
+  }
+
   /** Record usage in Pi's session; never throws into the extension that
    * recorded it. */
   private appendUsage(record: UsageRecord): void {
     if (!this.acceptUsage) return;
+    if (this.usageHeld) {
+      this.heldUsage.push(record);
+      return;
+    }
     try {
       this.options.appendUsage?.(record);
     } catch (error) {
@@ -452,7 +471,13 @@ export class SessionHost {
     } = {},
   ): Promise<void> {
     this.epoch++;
-    if (options.muteUsage) this.acceptUsage = false;
+    if (options.muteUsage) {
+      this.acceptUsage = false;
+      this.usageHeld = false;
+      this.heldUsage.length = 0;
+    } else if (this.usageHeld) {
+      this.setUsageHeld(false);
+    }
     const open = this.service;
     if (open && options.beforeClose) {
       try {

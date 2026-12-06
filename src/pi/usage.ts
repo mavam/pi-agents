@@ -105,6 +105,7 @@ export class UsageRecorder {
   /** Problems this session reported already, so they report once. */
   private readonly reported = new Set<string>();
   private ctx: ExtensionContext | undefined;
+  private paused = false;
 
   constructor(
     private readonly pi: ExtensionAPI,
@@ -118,11 +119,25 @@ export class UsageRecorder {
   /** Session start: tally the usage the session holds already. */
   start(ctx: ExtensionContext): void {
     this.ctx = ctx;
+    this.paused = false;
     this.reported.clear();
     this.tally();
   }
 
+  /** Hold appends while Pi switches back to the same session file so no
+   * write lands behind the incoming snapshot. */
+  pause(): void {
+    this.paused = true;
+  }
+
+  resume(): boolean {
+    if (!this.paused) return false;
+    this.paused = false;
+    return true;
+  }
+
   stop(): void {
+    this.paused = false;
     this.ctx = undefined;
   }
 
@@ -159,7 +174,7 @@ export class UsageRecorder {
   }
 
   sync(agents: readonly AgentModelUsage[]): void {
-    if (!this.ctx) return;
+    if (!this.ctx || this.paused) return;
     for (const agent of agents) {
       const note = `${agent.name} ${agent.key}`;
       // A tally after a restart must find the agent again, or its usage

@@ -155,13 +155,32 @@ describe("usage", () => {
 
     const faux = fauxProvider();
     let seen = 0;
-    // Both agent turns plus parent delivery turns return small responses.
+    let releaseSecond: (() => void) | undefined;
+    let holdSecond = false;
+    // Hold the second agent turn until an earlier shutdown handler runs so
+    // the answer commits and the 50ms refresh fires during same-file teardown.
     faux.setResponses(
-      Array.from({ length: 10 }, () => () => {
+      Array.from({ length: 10 }, () => async () => {
         seen++;
+        if (holdSecond) {
+          holdSecond = false;
+          await new Promise<void>((resolve) => {
+            releaseSecond = resolve;
+          });
+        }
         return fauxAssistantMessage(`reply-${seen}`);
       }),
     );
+    let delayShutdown = false;
+    const slowShutdown: ExtensionFactory = (pi) => {
+      pi.on("session_shutdown", async () => {
+        if (!delayShutdown) return;
+        delayShutdown = false;
+        releaseSecond?.();
+        // Long enough for the held turn to commit and the refresh timer to run.
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      });
+    };
     const fauxModel = faux.getModel();
     const registerFaux: ExtensionFactory = (pi) => {
       pi.registerProvider(faux.provider.id, {
@@ -195,7 +214,7 @@ describe("usage", () => {
             noPromptTemplates: true,
             noThemes: true,
             noContextFiles: true,
-            extensionFactories: [registerFaux, agentExtension],
+            extensionFactories: [registerFaux, slowShutdown, agentExtension],
           },
         });
         return {
@@ -257,12 +276,12 @@ describe("usage", () => {
         runtime.session.sessionManager.getEntries(),
       );
 
-      // Send a second message and switch back to the same session file right
-      // as the second turn completes, before the periodic refresh runs.
+      // Send a second message whose answer commits while an earlier
+      // session_shutdown handler delays teardown on a same-file switch.
       const send = runtime.session.extensionRunner
         .getAllRegisteredTools()
         .find((tool) => tool.definition.name === "agent_send")?.definition;
-      const beforeSecond = seen;
+      holdSecond = true;
       await send?.execute(
         "call-2",
         { name: "scout", message: "again" },
@@ -270,7 +289,8 @@ describe("usage", () => {
         undefined,
         ctx,
       );
-      await until(() => seen > beforeSecond);
+      await until(() => releaseSecond !== undefined);
+      delayShutdown = true;
       await runtime.switchSession(sessionFile as string);
       await runtime.session.bindExtensions({ mode: "json" });
       await until(

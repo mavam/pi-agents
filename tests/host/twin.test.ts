@@ -890,6 +890,18 @@ test("a hanging MCP server does not block harness open or unrelated calls, shows
       url: "not-a-valid-url",
       description: "Phantom server",
     },
+    invalid_protocol: {
+      url: "https://example.com/mcp",
+      protocol: "bogus",
+      description: "Unsupported protocol",
+    },
+    stateless_protocol: {
+      command: process.execPath,
+      args: [script],
+      env: { HANG: "1" },
+      protocol: "2026-07-28",
+      description: "Stateless MCP server",
+    },
   });
   const prompts = new Map<string, string>();
   const faux = fauxProvider();
@@ -951,6 +963,8 @@ test("a hanging MCP server does not block harness open or unrelated calls, shows
   expect(prompts.get("run-codemode")).toContain("Hanging MCP server");
   expect(prompts.get("run-codemode")).toContain("## mcp__kept");
   expect(prompts.get("run-codemode")).not.toContain("mcp__invalid_url");
+  expect(prompts.get("run-codemode")).not.toContain("mcp__invalid_protocol");
+  expect(prompts.get("run-codemode")).toContain("## mcp__stateless_protocol");
   expect(prompts.get("no-codemode")).toContain(
     "- mcp__hanging: Hanging MCP server",
   );

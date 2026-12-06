@@ -270,6 +270,12 @@ function validateMcpServerConfig(
   const entry = resolveExposureAliases(raw);
   if (entry.enabled !== undefined && typeof entry.enabled !== "boolean")
     return undefined;
+  if (
+    entry.protocol !== undefined &&
+    entry.protocol !== "auto" &&
+    entry.protocol !== "2026-07-28"
+  )
+    return undefined;
   if (entry.description !== undefined && typeof entry.description !== "string")
     return undefined;
   if (

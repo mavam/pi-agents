@@ -115,6 +115,13 @@ export default function agentExtension(pi: ExtensionAPI): void {
   // another extension cancels the switch, a later non-same-file shutdown
   // resumes and flushes everything.
   pi.on("session_before_switch", (event, ctx) => {
+    // Flush anything held across a previously cancelled same-file switch
+    // before Pi snapshots the target file.
+    if (usage.resume()) {
+      const service = host.current();
+      if (service) usage.sync(service.modelUsage());
+    }
+    host.setUsageHeld(false);
     if (
       sameSessionFile(
         ctx.sessionManager.getSessionFile(),

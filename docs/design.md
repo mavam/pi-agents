@@ -62,6 +62,12 @@ An agent is a named conversation, not a single job. Keeping the conversation
 after it answers lets users follow up without reconstructing its context.
 Jobs must be self-contained: agents don't see the parent's conversation.
 
+Profiles can travel with the Pi packages that supply their skills and
+extensions. Package profiles are lower priority than profiles defined
+directly by the user or project, so installing a package cannot replace a
+local choice. Project packages contribute profiles only after project trust,
+as they do for other resources.
+
 A group composes agents without changing them. Dependency edges carry final
 messages, and the group's end nodes provide its result. Agents outlive their
 groups and can continue working independently.

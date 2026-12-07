@@ -2,20 +2,27 @@
  * Agent profiles: reusable spawn defaults in Markdown files with frontmatter.
  * User profiles live in `agents` of Pi's agent dir (`~/.pi/agent/agents`),
  * project profiles in `.pi/agents` of the working directory, where Pi reads
- * the project's skills and settings too. Project profiles win on name
+ * the project's skills and settings too, and package profiles in the
+ * `agents` directory of installed Pi packages. Local profiles win on name
  * conflicts, and only trusted projects contribute any.
  */
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { getAgentDir, parseFrontmatter } from "@earendil-works/pi-coding-agent";
+import {
+  DefaultPackageManager,
+  getAgentDir,
+  type PackageManager,
+  parseFrontmatter,
+  SettingsManager,
+} from "@earendil-works/pi-coding-agent";
 import {
   isThinkingLevel,
   THINKING_LEVELS,
   type ThinkingLevel,
 } from "../agents/types.js";
 
-export type Source = "user" | "project";
+export type Source = "user" | "project" | "package";
 
 export interface Profile {
   name: string;
@@ -178,32 +185,55 @@ function loadProfilesFromDir(dir: string, source: Source): ProfileCatalog {
 }
 
 /**
- * The user's and, in a trusted project, the project's profiles. A project
- * `.pi` that is Pi's agent dir itself holds the user's profiles, not the
- * project's.
+ * Profiles from installed packages, the user, and a trusted project. A
+ * project `.pi` that is Pi's agent dir itself holds the user's profiles, not
+ * the project's.
  */
 export function discoverProfiles(
   cwd: string,
   trusted: boolean,
+  packages?: Pick<PackageManager, "listConfiguredPackages">,
 ): ProfileCatalog {
   const agentDir = path.resolve(getAgentDir());
   const projectDir = path.resolve(cwd, ".pi");
+  const packageManager =
+    packages ??
+    new DefaultPackageManager({
+      cwd,
+      agentDir,
+      settingsManager: SettingsManager.create(cwd, agentDir, {
+        projectTrusted: trusted,
+      }),
+    });
+  const packageCatalogs: ProfileCatalog[] = [];
+  for (const pkg of packageManager.listConfiguredPackages()) {
+    if (!pkg.installedPath || (!trusted && pkg.scope === "project")) continue;
+    packageCatalogs.push(
+      loadProfilesFromDir(path.join(pkg.installedPath, "agents"), "package"),
+    );
+  }
   const user = loadProfilesFromDir(path.join(agentDir, "agents"), "user");
   const project =
     trusted && projectDir !== agentDir
       ? loadProfilesFromDir(path.join(projectDir, "agents"), "project")
       : { profiles: [], diagnostics: [] };
   const merged = new Map<string, Profile>();
+  for (const catalog of packageCatalogs)
+    for (const profile of catalog.profiles) merged.set(profile.name, profile);
   for (const profile of user.profiles) merged.set(profile.name, profile);
   for (const profile of project.profiles) merged.set(profile.name, profile);
+  const rank: Record<Source, number> = { project: 0, user: 1, package: 2 };
   return {
     profiles: [...merged.values()].sort(
       (left, right) =>
-        Number(right.source === "project") -
-          Number(left.source === "project") ||
+        rank[left.source] - rank[right.source] ||
         left.name.localeCompare(right.name),
     ),
-    diagnostics: [...user.diagnostics, ...project.diagnostics],
+    diagnostics: [
+      ...packageCatalogs.flatMap((catalog) => catalog.diagnostics),
+      ...user.diagnostics,
+      ...project.diagnostics,
+    ],
   };
 }
 

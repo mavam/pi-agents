@@ -117,4 +117,149 @@ describe("profiles", () => {
       findProfile(discoverProfiles(sub, true).profiles, "root"),
     ).toBeUndefined();
   });
+
+  test("discovers profiles in installed packages and reports invalid ones", () => {
+    const project = fs.mkdtempSync(
+      path.join(os.tmpdir(), "pi-agents-project-"),
+    );
+    const pkg = path.join(project, "review-kit");
+    const reviewer = write(
+      path.join(pkg, "agents"),
+      "reviewer.md",
+      "---\nname: reviewer\ndescription: Reviews code\n---\nReview carefully.\n",
+    );
+    const broken = write(
+      path.join(pkg, "agents"),
+      "broken.md",
+      "---\nname: broken\n---\n",
+    );
+    write(path.join(pkg, "agents"), "notes.txt", "Not a profile.\n");
+    const emptyPackage = path.join(project, "empty-package");
+    fs.mkdirSync(emptyPackage);
+    const packages = {
+      listConfiguredPackages: () => [
+        {
+          source: "review-kit",
+          scope: "user" as const,
+          filtered: false,
+          installedPath: pkg,
+        },
+        { source: "missing", scope: "user" as const, filtered: false },
+        {
+          source: "empty-package",
+          scope: "user" as const,
+          filtered: false,
+          installedPath: emptyPackage,
+        },
+      ],
+    };
+
+    const found = discoverProfiles(project, true, packages);
+    expect(found.profiles).toEqual([
+      {
+        name: "reviewer",
+        description: "Reviews code",
+        instructions: "Review carefully.",
+        source: "package",
+        filePath: reviewer,
+      },
+    ]);
+    expect(found.diagnostics).toEqual([
+      {
+        source: "package",
+        filePath: broken,
+        message:
+          "Missing or invalid 'description' (must be a non-empty string)",
+      },
+    ]);
+  });
+
+  test("project package profiles require trust and override user packages", () => {
+    const project = fs.mkdtempSync(
+      path.join(os.tmpdir(), "pi-agents-project-"),
+    );
+    const userPackage = path.join(project, "user-package");
+    const projectPackage = path.join(project, "project-package");
+    write(
+      path.join(userPackage, "agents"),
+      "shared.md",
+      "---\nname: shared\ndescription: User package\n---\n",
+    );
+    write(
+      path.join(projectPackage, "agents"),
+      "shared.md",
+      "---\nname: shared\ndescription: Project package\n---\n",
+    );
+    const packages = {
+      listConfiguredPackages: () => [
+        {
+          source: "user-package",
+          scope: "user" as const,
+          filtered: false,
+          installedPath: userPackage,
+        },
+        {
+          source: "project-package",
+          scope: "project" as const,
+          filtered: false,
+          installedPath: projectPackage,
+        },
+      ],
+    };
+
+    expect(
+      findProfile(discoverProfiles(project, false, packages).profiles, "shared")
+        ?.description,
+    ).toBe("User package");
+    expect(
+      findProfile(discoverProfiles(project, true, packages).profiles, "shared")
+        ?.description,
+    ).toBe("Project package");
+  });
+
+  test("local profiles override package profiles", () => {
+    const project = fs.mkdtempSync(
+      path.join(os.tmpdir(), "pi-agents-project-"),
+    );
+    const pkg = path.join(project, "review-kit");
+    write(
+      path.join(pkg, "agents"),
+      "shared.md",
+      "---\nname: shared\ndescription: Package\n---\n",
+    );
+    const packages = {
+      listConfiguredPackages: () => [
+        {
+          source: "review-kit",
+          scope: "project" as const,
+          filtered: false,
+          installedPath: pkg,
+        },
+      ],
+    };
+    const userDir = path.join(getAgentDir(), "agents");
+    write(userDir, "shared.md", "---\nname: shared\ndescription: User\n---\n");
+    write(
+      path.join(project, ".pi", "agents"),
+      "shared.md",
+      "---\nname: shared\ndescription: Project\n---\n",
+    );
+
+    try {
+      expect(
+        findProfile(
+          discoverProfiles(project, false, packages).profiles,
+          "shared",
+        )?.description,
+      ).toBe("User");
+      expect(
+        findProfile(
+          discoverProfiles(project, true, packages).profiles,
+          "shared",
+        )?.description,
+      ).toBe("Project");
+    } finally {
+      fs.rmSync(userDir, { recursive: true });
+    }
+  });
 });

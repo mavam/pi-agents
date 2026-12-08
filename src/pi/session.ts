@@ -32,6 +32,7 @@ import type { HarnessReport } from "../agents/failures.js";
 import type { Parent } from "../agents/parent.js";
 import { AgentService } from "../agents/service.js";
 import { AgentError, type AgentModelUsage } from "../agents/types.js";
+import { PackageCatalog } from "../catalog/profiles.js";
 import { SkillCatalog } from "../catalog/skills.js";
 import type { AgentHooks } from "../hooks.js";
 import { type AgentHarness, openAgentHarness } from "../host/harness.js";
@@ -108,6 +109,8 @@ export class SessionHost {
   private failedAt: number | undefined;
   /** The skills agents can use, shared by spawns and agent prompts. */
   readonly skills = new SkillCatalog();
+  /** The Pi packages that contribute profiles, shared like the skills. */
+  readonly packages = new PackageCatalog();
   /** Why agents are unavailable in this session, if they are. */
   unavailable: string | undefined;
 
@@ -271,7 +274,10 @@ export class SessionHost {
         resolveHelper: (request, defaults) => {
           const current = this.ctx;
           if (!current) throw new AgentError("Pi isn't ready for helpers yet");
-          return resolveHelper(request, current, defaults, this.skills.get);
+          return resolveHelper(request, current, defaults, {
+            skills: this.skills.get,
+            packages: this.packages.get,
+          });
         },
       });
       harness = await openAgentHarness({

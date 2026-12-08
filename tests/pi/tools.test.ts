@@ -19,6 +19,7 @@ import {
   EMPTY_USAGE,
   type GraphInfo,
 } from "../../src/agents/types.js";
+import { PackageCatalog } from "../../src/catalog/profiles.js";
 import { SkillCatalog } from "../../src/catalog/skills.js";
 import agentExtension from "../../src/index.js";
 import { agentOutput, graphOutput } from "../../src/pi/output.js";
@@ -59,6 +60,7 @@ function tools(): Map<string, AnyTool> {
   const host = {
     ensure: async () => service,
     skills: noSkills,
+    packages: new PackageCatalog(() => []),
   } as unknown as SessionHost;
   registerAgentTools(pi, host);
   return registered;

@@ -117,4 +117,60 @@ describe("profiles", () => {
       findProfile(discoverProfiles(sub, true).profiles, "root"),
     ).toBeUndefined();
   });
+
+  test("configured packages contribute profiles below local ones", () => {
+    const previous = process.env.PI_CODING_AGENT_DIR;
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "pi-agents-home-"));
+    const agentDir = path.join(home, "agent");
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    try {
+      const project = path.join(home, "project");
+      const userKit = path.join(home, "user-kit");
+      const projectKit = path.join(home, "project-kit");
+      const profile = (name: string, description: string) =>
+        `---\nname: ${name}\ndescription: ${description}\n---\n`;
+      write(path.join(userKit, "agents"), "kit.md", profile("kit", "Kit"));
+      write(
+        path.join(userKit, "agents"),
+        "shared.md",
+        profile("shared", "User package"),
+      );
+      write(
+        path.join(projectKit, "agents"),
+        "shared.md",
+        profile("shared", "Project package"),
+      );
+      // A single-file package holds no profiles and hides none.
+      const extension = write(home, "extension.ts", "export default {};\n");
+      write(
+        agentDir,
+        "settings.json",
+        JSON.stringify({ packages: [extension, userKit] }),
+      );
+      write(
+        path.join(project, ".pi"),
+        "settings.json",
+        JSON.stringify({ packages: [projectKit] }),
+      );
+      const shared = (trusted: boolean) =>
+        findProfile(discoverProfiles(project, trusted).profiles, "shared")
+          ?.description;
+
+      expect(
+        findProfile(discoverProfiles(project, false).profiles, "kit")?.source,
+      ).toBe("package");
+      expect(shared(false)).toBe("User package");
+      expect(shared(true)).toBe("Project package");
+      write(
+        path.join(agentDir, "agents"),
+        "shared.md",
+        profile("shared", "User"),
+      );
+      expect(shared(true)).toBe("User");
+    } finally {
+      if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = previous;
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
 });

@@ -232,7 +232,7 @@ describe("resolveSpawn", () => {
       { job: "x", skills: ["lint"] },
       context(cwd),
       { cwd },
-      discoverSkills,
+      { skills: discoverSkills },
     );
     expect(spec.ambientSkills).toBe(false);
     expect(spec.instructions).toContain("Run the linter.");
@@ -241,7 +241,7 @@ describe("resolveSpawn", () => {
         { job: "x", skills: ["review"] },
         context(cwd),
         { cwd },
-        discoverSkills,
+        { skills: discoverSkills },
       ),
     ).rejects.toThrow("only the user can choose it");
   });

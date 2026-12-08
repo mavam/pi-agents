@@ -160,6 +160,7 @@ export default function agentExtension(pi: ExtensionAPI): void {
       isTrusted(ctx),
       ctx.modelRegistry.getAvailable(),
       host.skills.get,
+      host.packages.get,
     );
     const fresh = issues.filter((issue) => !reported.has(issue));
     for (const issue of fresh) reported.add(issue);

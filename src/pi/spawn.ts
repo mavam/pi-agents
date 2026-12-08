@@ -22,6 +22,7 @@ import { resolveModelPattern } from "../catalog/models.js";
 import {
   discoverProfiles,
   findProfile,
+  type PackageSource,
   type Profile,
 } from "../catalog/profiles.js";
 import {
@@ -47,6 +48,9 @@ export interface SpawnRequest {
 export interface SpawnSources {
   /** The skills of a directory; the session's shared catalog. */
   skills: SkillSource;
+  /** The Pi packages that contribute profiles; the session's shared
+   * catalog. Defaults to reading Pi's settings on every spawn. */
+  packages?: PackageSource;
   /** Thinking level without one in the request or profile. */
   thinking?: string;
   /** Tools without any in the request or profile. */
@@ -111,10 +115,11 @@ function resolveProfile(
   name: string | undefined,
   cwd: string,
   trusted: boolean,
+  packages: PackageSource | undefined,
 ): Profile | undefined {
   const trimmed = name?.trim();
   if (!trimmed) return undefined;
-  const { profiles } = discoverProfiles(cwd, trusted);
+  const { profiles } = discoverProfiles(cwd, trusted, packages);
   const profile = findProfile(profiles, trimmed);
   if (!profile) {
     const available = profiles.map((entry) => entry.name).join(", ") || "none";
@@ -211,7 +216,12 @@ export async function resolveSpawn(
 ): Promise<SpawnSpec> {
   const trusted = isTrusted(ctx);
   const cwd = resolveCwd(sources.cwd ?? ctx.cwd, request.cwd);
-  const profile = resolveProfile(request.profile, cwd, trusted);
+  const profile = resolveProfile(
+    request.profile,
+    cwd,
+    trusted,
+    sources.packages,
+  );
   const model = resolveModel(
     request.model ?? profile?.model,
     ctx,
@@ -254,7 +264,7 @@ export async function resolveHelper(
   request: HelperRequest,
   ctx: ExtensionContext,
   defaults: HelperDefaults,
-  skills: SkillSource,
+  sources: Pick<SpawnSources, "skills" | "packages">,
 ): Promise<SpawnSpec> {
   return resolveSpawn(
     {
@@ -268,7 +278,7 @@ export async function resolveHelper(
     },
     ctx,
     {
-      skills,
+      ...sources,
       cwd: defaults.cwd,
       ...(defaults.thinking ? { thinking: defaults.thinking } : {}),
       ...(defaults.model ? { model: defaults.model } : {}),

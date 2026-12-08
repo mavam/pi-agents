@@ -485,6 +485,7 @@ export function registerAgentTools(pi: ExtensionAPI, host: SessionHost): void {
             params.agents.map(async (agent) => ({
               ...(await resolveSpawn(agent, ctx, {
                 skills: host.skills.get,
+                packages: host.packages.get,
                 thinking,
                 ...tools,
               })),

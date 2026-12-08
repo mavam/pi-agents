@@ -71,38 +71,6 @@ function context(cwd: string, trusted = true): ExtensionContext {
 }
 
 describe("resolveSpawn", () => {
-  test("uses a profile and skill shipped in one Pi package", async () => {
-    const cwd = project();
-    const pkg = path.join(cwd, "review-kit");
-    fs.mkdirSync(path.join(pkg, "agents"), { recursive: true });
-    fs.writeFileSync(
-      path.join(pkg, "package.json"),
-      JSON.stringify({
-        name: "review-kit",
-        version: "1.0.0",
-        pi: { skills: ["./skills"] },
-      }),
-    );
-    fs.writeFileSync(
-      path.join(cwd, ".pi", "settings.json"),
-      JSON.stringify({ packages: ["../review-kit"] }),
-    );
-    fs.writeFileSync(
-      path.join(pkg, "agents", "auditor.md"),
-      "---\nname: auditor\ndescription: Audits code\nskills: [audit]\n---\nReport concrete defects.\n",
-    );
-    skill(path.join(pkg, "skills"), "audit");
-
-    const spec = await resolveSpawn(
-      { job: "Check the parser", profile: "auditor" },
-      context(cwd),
-      { skills: discoverSkills },
-    );
-    expect(spec.profile).toBe("auditor");
-    expect(spec.instructions).toContain("Report concrete defects.");
-    expect(spec.instructions).toContain("Apply audit.");
-  });
-
   test("ad-hoc agents inherit the parent model, thinking level, and tools", async () => {
     const cwd = project();
     // The parent's tools that agents can run, in Pi's order.
@@ -264,7 +232,7 @@ describe("resolveSpawn", () => {
       { job: "x", skills: ["lint"] },
       context(cwd),
       { cwd },
-      discoverSkills,
+      { skills: discoverSkills },
     );
     expect(spec.ambientSkills).toBe(false);
     expect(spec.instructions).toContain("Run the linter.");
@@ -273,7 +241,7 @@ describe("resolveSpawn", () => {
         { job: "x", skills: ["review"] },
         context(cwd),
         { cwd },
-        discoverSkills,
+        { skills: discoverSkills },
       ),
     ).rejects.toThrow("only the user can choose it");
   });

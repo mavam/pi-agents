@@ -39,15 +39,22 @@ The Markdown body extends the agent's system prompt. Arguments that Pi passes
 to `agent_spawn` override profile settings. An empty or whitespace-only
 `profile` is equivalent to omitting it.
 
-Pi-agents reads profiles from `~/.pi/agent/agents` and, for trusted
-projects, `.pi/agents` in the directory where you started Pi. Project
-profiles override user profiles with the same name.
+Pi-agents reads profiles from `~/.pi/agent/agents`, from the
+[Pi packages](#ship-profiles-in-a-pi-package) in your settings, and, for
+trusted projects, from `.pi/agents` in the directory where you started Pi
+and the packages in the project's settings. When profiles share a name,
+the first of these wins:
+
+1. A trusted project's `.pi/agents`
+2. `~/.pi/agent/agents`
+3. Packages in a trusted project's settings
+4. Packages in your user settings
 
 ## Ship profiles in a Pi package
 
-Put profile Markdown files directly in a package's `agents/` directory. A
-package can also ship the skills, prompt templates, and extensions those
-agents use:
+A Pi package can ship profiles next to the skills and prompt templates its
+agents use. Put the profile files directly in the package's `agents/`
+directory:
 
 ```text
 review-kit/
@@ -55,37 +62,18 @@ review-kit/
   agents/reviewer.md
   skills/review/SKILL.md
   prompts/review.md
-  extensions/review.ts
 ```
 
-For a single-package install, declare a version of `pi-agents` with package
-profile support as a runtime dependency and list its extension entry through
-`node_modules`, as Pi requires for Pi package dependencies. The relevant part
-of `package.json` is:
+Pi-agents reads the `.md` files directly in `agents/` at the package root,
+also when `package.json` lists the package's other resources under its `pi`
+key. Edits to these files apply right away; packages that you add or remove
+contribute their profiles after `/reload`.
 
-```json
-{
-  "dependencies": {
-    "pi-agents": "<version-with-package-profile-support>"
-  },
-  "bundledDependencies": ["pi-agents"],
-  "pi": {
-    "extensions": ["./node_modules/pi-agents/src/index.ts", "./extensions"],
-    "skills": ["./skills"],
-    "prompts": ["./prompts"]
-  }
-}
-```
+Ask users to install pi-agents next to your package rather than bundling
+it: two copies of pi-agents in one Pi session register the same tools and
+open the same agent storage.
 
-Pi loads the declared extension and skills. Pi-agents finds profiles in
-the installed package's `agents/` directory; no profile copy or separate
-profile setting is needed. Only direct `.md` files are read. A missing
-package or a package without an `agents/` directory contributes no profiles.
-Packages loaded only for one invocation with `pi -e` are not configured
-packages, so their profiles are not discovered.
-
-Profiles in a trusted project's packages override profiles in user-level
-packages with the same name. A profile in the user's agent directory
-overrides either package, and a trusted project's `.pi/agents` profile
-overrides all of them. Packages configured by an untrusted project do not
-contribute profiles.
+Packages that you load for one run with `pi -e` don't contribute profiles.
+Package filters in your settings don't apply to profiles either: to drop a
+package's profile, override it with a profile of the same name or remove
+the package.

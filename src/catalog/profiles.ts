@@ -3,7 +3,7 @@
  * User profiles live in `agents` of Pi's agent dir (`~/.pi/agent/agents`),
  * project profiles in `.pi/agents` of the working directory, where Pi reads
  * the project's skills and settings too, and package profiles in the
- * `agents` directory of installed Pi packages. Local profiles win on name
+ * `agents` directory of configured Pi packages. Local profiles win on name
  * conflicts, and only trusted projects contribute any.
  */
 
@@ -12,7 +12,6 @@ import * as path from "node:path";
 import {
   DefaultPackageManager,
   getAgentDir,
-  type PackageManager,
   parseFrontmatter,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
@@ -45,7 +44,8 @@ export interface Profile {
 
 interface Diagnostic {
   source: Source;
-  filePath: string;
+  /** The file at fault, if one is. */
+  filePath?: string;
   message: string;
 }
 
@@ -157,11 +157,14 @@ export function parseProfileFile(
 
 function loadProfilesFromDir(dir: string, source: Source): ProfileCatalog {
   const catalog: ProfileCatalog = { profiles: [], diagnostics: [] };
-  if (!fs.existsSync(dir)) return catalog;
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
   } catch (error) {
+    // No directory, or a file in its place, such as `agents` below a
+    // single-file package, holds no profiles.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return catalog;
     catalog.diagnostics.push({
       source,
       filePath: dir,
@@ -185,32 +188,98 @@ function loadProfilesFromDir(dir: string, source: Source): ProfileCatalog {
 }
 
 /**
- * Profiles from installed packages, the user, and a trusted project. A
+ * The installed directories of the Pi packages configured for a directory,
+ * from lowest to highest precedence: user packages, then a trusted
+ * project's.
+ */
+export type PackageSource = (
+  cwd: string,
+  trusted: boolean,
+) => readonly string[];
+
+/** Pi's configured packages, read from its settings now. Packages that
+ * aren't installed contribute nothing. */
+export const configuredPackages: PackageSource = (cwd, trusted) => {
+  const agentDir = getAgentDir();
+  // A project `.pi` that is Pi's agent dir holds the user's settings.
+  const project =
+    trusted && path.resolve(cwd, ".pi") !== path.resolve(agentDir);
+  const packages = new DefaultPackageManager({
+    cwd,
+    agentDir,
+    settingsManager: SettingsManager.create(cwd, agentDir, {
+      projectTrusted: project,
+    }),
+  });
+  // A directory configured twice counts once, at its higher precedence.
+  const dirs = new Set<string>();
+  for (const pkg of packages.listConfiguredPackages()) {
+    if (!pkg.installedPath || (!project && pkg.scope === "project")) continue;
+    const dir = path.resolve(pkg.installedPath);
+    dirs.delete(dir);
+    dirs.add(dir);
+  }
+  return [...dirs];
+};
+
+/**
+ * Configured packages listed once per directory and trust, like Pi at
+ * startup; Pi's `/reload` starts a fresh catalog. Profile files themselves
+ * are read on every lookup, so edits apply at once.
+ */
+export class PackageCatalog {
+  private readonly cache = new Map<
+    string,
+    { dirs: readonly string[] } | { error: unknown }
+  >();
+
+  constructor(private readonly source: PackageSource = configuredPackages) {}
+
+  readonly get: PackageSource = (cwd, trusted) => {
+    const key = `${trusted}:${path.resolve(cwd)}`;
+    let found = this.cache.get(key);
+    if (found === undefined) {
+      try {
+        found = { dirs: this.source(cwd, trusted) };
+      } catch (error) {
+        found = { error };
+      }
+      this.cache.set(key, found);
+    }
+    if ("error" in found) throw found.error;
+    return found.dirs;
+  };
+}
+
+/**
+ * Profiles from configured packages, the user, and a trusted project. A
  * project `.pi` that is Pi's agent dir itself holds the user's profiles, not
- * the project's.
+ * the project's. Packages that can't be listed contribute a diagnostic
+ * instead of profiles.
  */
 export function discoverProfiles(
   cwd: string,
   trusted: boolean,
-  packages?: Pick<PackageManager, "listConfiguredPackages">,
+  packages: PackageSource = configuredPackages,
 ): ProfileCatalog {
   const agentDir = path.resolve(getAgentDir());
   const projectDir = path.resolve(cwd, ".pi");
-  const packageManager =
-    packages ??
-    new DefaultPackageManager({
-      cwd,
-      agentDir,
-      settingsManager: SettingsManager.create(cwd, agentDir, {
-        projectTrusted: trusted,
-      }),
-    });
   const packageCatalogs: ProfileCatalog[] = [];
-  for (const pkg of packageManager.listConfiguredPackages()) {
-    if (!pkg.installedPath || (!trusted && pkg.scope === "project")) continue;
-    packageCatalogs.push(
-      loadProfilesFromDir(path.join(pkg.installedPath, "agents"), "package"),
-    );
+  try {
+    for (const dir of packages(cwd, trusted))
+      packageCatalogs.push(
+        loadProfilesFromDir(path.join(dir, "agents"), "package"),
+      );
+  } catch (error) {
+    packageCatalogs.push({
+      profiles: [],
+      diagnostics: [
+        {
+          source: "package",
+          message: `Could not list Pi packages, so their profiles are ignored: ${toErrorMessage(error)}`,
+        },
+      ],
+    });
   }
   const user = loadProfilesFromDir(path.join(agentDir, "agents"), "user");
   const project =

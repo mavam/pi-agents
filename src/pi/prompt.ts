@@ -4,7 +4,11 @@
  */
 
 import type { Api, Model } from "@earendil-works/pi-ai";
-import { discoverProfiles, type Profile } from "../catalog/profiles.js";
+import {
+  discoverProfiles,
+  type PackageSource,
+  type Profile,
+} from "../catalog/profiles.js";
 import type { SkillSource } from "../catalog/skills.js";
 import { profileProblem } from "./spawn.js";
 
@@ -43,11 +47,12 @@ export async function profileCatalog(
   trusted: boolean,
   models: readonly Model<Api>[],
   skills: SkillSource,
+  packages?: PackageSource,
 ): Promise<{ profiles: Profile[]; issues: string[] }> {
-  const { profiles, diagnostics } = discoverProfiles(cwd, trusted);
+  const { profiles, diagnostics } = discoverProfiles(cwd, trusted, packages);
   const usable: Profile[] = [];
-  const issues = diagnostics.map(
-    (diagnostic) => `${diagnostic.filePath}: ${oneLine(diagnostic.message)}`,
+  const issues = diagnostics.map(({ filePath, message }) =>
+    filePath ? `${filePath}: ${oneLine(message)}` : oneLine(message),
   );
   for (const profile of profiles) {
     const problem = await profileProblem(profile, cwd, trusted, models, skills);

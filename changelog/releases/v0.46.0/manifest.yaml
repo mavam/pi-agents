@@ -1,0 +1,9 @@
+created: 2026-12-08
+title: Agent profiles in Pi packages
+intro: >-
+  This release lets Pi packages ship agent profiles next to their skills and prompt
+  templates. Installed packages contribute the profiles in their agents directory,
+  while your own user and project profiles keep precedence.
+source:
+  mode: sync-stable-queue
+  previous_stable: v0.45.0

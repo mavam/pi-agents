@@ -18,9 +18,11 @@ release.
   `2026-12-04`) is upstream's durable platform on `Chord v2` + `pi-durable`:
   one server per person, one `pi-durable` worker process per session,
   workspace/thing/tick permissions, built-in `codemode` and image fitting,
+  server-owned MCP (`plugins/mcp`), prompts (`InstructionsKind` +
+  `AGENTS.md`/`CLAUDE.md`), Files, SSH/Radius machines, `@` mentions,
   multi-author inputs (`InputAuthor`), web + desktop WebView shells
-  (`apps/p3-mac`, `apps/p3-windows`), and hot-reloading three-facet plugins
-  (`@earendil-works/p4/v1`, still actively evolving).
+  (`apps/p4-mac`, `apps/p4-windows`), and hot-reloading three-facet plugins
+  (`@earendil-works/p4/v1`, still private `0.0.1` and actively evolving).
 - **`apps/p2`** remains in-tree as the older proving ground (TUI, native
   Durable MCP, subagents, codemode); `p4` is the active successor.
 
@@ -47,9 +49,8 @@ When building a `p4` adapter/plugin:
   `src/host/retention.ts`, `src/host/models.ts`, `src/host/harness-setup.ts`,
   and `src/ui/`). `p4` natively runs each session in a `pi-durable` worker
   with shared models, execution environments, `codemode`, `fit-images`,
-  archival/sleep lifecycle, native MCP (once built), and per-conversation
-  transcripts (`AgentConversation`, renamed from `TranscriptFeed` in
-  `c06ec85aa`).
+  archival/sleep lifecycle, server-owned MCP (`plugins/mcp`), and
+  per-conversation transcripts (`AgentConversation`).
 - **Port** the orchestration layer that makes `pi-agents` distinct as a
   three-facet `p4` plugin (unless `p4`'s subagents plugin `ERNDL-1266` ends up
   covering it natively):
@@ -60,22 +61,22 @@ When building a `p4` adapter/plugin:
     reachability rules), and bounded recursive spawning (`spawn: true`,
     depth cap, non-replenishing child budget).
   - **`server.ts` (`/v1/server`):** workspace-inheritable things
-    (`defineThing`) — an orchestration toolset kind (analogous to
-    `SubagentToolsKind`, `stacking: "nearest"`, agent `Use` tick so
-    orchestration can be enabled/disabled from any ancestor workspace) and
-    agent profiles as a thing kind (`stacking: "all"` or `"nearest"`, like
-    `InstructionsKind` / `SkillsKind`, editable in settings UI and permissioned
-    via ticks instead of `.pi/agents/*.md` files).
+    (`plugin(...).thing(...)`) — an orchestration toolset kind (analogous to
+    `SubagentToolsKind`, `override: true`, agent `use` tick so orchestration
+    can be enabled/disabled from any ancestor workspace) and agent profiles as
+    a thing kind (like `InstructionsKind`, editable in settings UI and
+    permissioned via ticks/rungs instead of `.pi/agents/*.md` files).
   - **`worker.ts` (`/v1/worker`):** wraps `src/agents/` via `thingHarness(...)`
     and `SessionHarness` (`OpenHarness.durable` and `OpenHarness.submit()`),
     contributing `GraphTask`, `NodeTask`, `agent_*` tools, prompt sections,
     and hooks directly to the session's Durable harness.
   - **`web.tsx` (`/v1/web`):** `toolCard` for `agent_*` calls, `entryRenderer`
-    for peer-message entries inside transcripts, `CodingSessionParts`
-    (`slot: "header"`) for a compact live DAG/agent status bar or drawer, and
-    `thingPage` views for profile configuration and graph inspection. Clicking
-    any agent opens its native conversation transcript — no custom attach
-    view needed.
+    for peer-message entries inside transcripts, `SessionParts` + typed
+    `sidePart()` tokens (`CodingSessionParts` was retired in `ERNDL-1556`) for
+    a compact live DAG/agent status bar or pane, and `thingPage` views for
+    profile configuration and graph inspection. Clicking any agent opens its
+    native conversation transcript (`<Transcript>` / `AgentConversation`) — no
+    custom attach view needed.
 
 Keep `src/agents/` free of direct `coding-agent` or `p4` imports (note
 `tests/architecture.test.ts` currently enforces the inverse boundary — only
@@ -87,18 +88,24 @@ As prep work before porting to `p4`, decouple `src/agents/extensions.ts`,
 
 ### Concrete `p4` constraints to design around
 
-- **Single-owner `Subagents` registry:** `sessions.subagents`
-  (`apps/p4/plugins/sessions/contract.worker.ts`) is currently marked
-  base-internal and takes the first contribution by plugin name. Until
-  `ERNDL-1266` lands and/or opens this contract, an external plugin cannot
-  list its subagent conversations in `AgentKind.conversations` alongside
-  built-in subagents without replacing the built-in subagents plugin.
+- **Single-owner `Subagents` registry:** `pi.sessions.subagents`
+  (`apps/p4/plugins/sessions/contract.worker.ts`) is base-internal, not
+  exported from `@earendil-works/p4/v1/worker`, and takes the first
+  contribution by plugin name. Until `ERNDL-1266` lands and opens this
+  contract, an external plugin can still run task-owned Durable conversations
+  and view them via `<Transcript>` / `AgentConversation`, but cannot list them
+  in `AgentKind.conversations`, cannot target them with `AgentKind.setModel` /
+  `moveLocation` (`AgentStore.choose()` rejects unreported conversations with
+  `noConversation`), and cannot rely on `sessions/reporter.ts` to mark
+  unreported background subagents `pending` across a server restart.
 - **One writer for models & locations:** `p4`'s harness reconciles Durable's
   per-conversation model, thinking level, compaction, and location from
-  `AgentKind` on the server (overwriting direct `Durable.configure()` writes).
-  Spawning a profiled agent with an explicit model or folder must commit
-  `AgentKind.setModel` / `AgentKind.moveLocation` before dispatching its first
-  message.
+  `SessionSettings.conversations` on the server (leaving task-owned subagents
+  without a server entry on their inherited/Durable config, but overwriting
+  direct `Durable.configure()` writes for any conversation that has server
+  settings). Once reported to `AgentKind.conversations`, spawning a profiled
+  agent with an explicit model or folder must commit `AgentKind.setModel` /
+  `AgentKind.moveLocation` before dispatching its first message.
 - **Native sender attribution:** `OpenHarness.submit()` writes `harness.input`
   entries carrying `InputAuthor` (`person`, `agent`, or `subagent` with
   `outcome: "answered" | "failed"`) and prepends worker-harness-generated
@@ -130,16 +137,16 @@ As prep work before porting to `p4`, decouple `src/agents/extensions.ts`,
 
 Revisit and refine these assumptions on every Pi release:
 
-| Question | Current expectation (`2026-12-04`) | What would change our plan |
+| Question | Current expectation (`2026-12-09`) | What would change our plan |
 |---|---|---|
-| **Built-in `p4` subagents (`ERNDL-1266`)** | Single `subagent` tool (`subagents.tools`), flat named background conversations, no DAGs, peer messaging, recursive budgets, or profiles. | If `ERNDL-1266` adds DAGs/messaging or keeps `sessions.subagents` closed to external plugins. |
-| **External plugin access to `AgentKind.conversations`** | Currently base-internal (`sessions.subagents`, first plugin wins). | Opening the registry (or a supported hook/replacement pattern) unlocks prototyping `pi-agents` on `p4`. |
-| **`p4` terminal / TUI story** | Web + macOS WebView shell (`p3-mac`); `p3-windows` still shows a stand-in page, and no TUI is on the roadmap. | If `p4` ships a TUI, `p4`-native successor becomes viable; otherwise `pi-agents` stays dual-target for CLI users. |
-| **Native MCP in `p4`** | Not built yet; only referenced as a design example for `againWhen` and `str()` tool outputs. | Once an MCP plugin lands in `apps/p4/plugins/`, gate 4 clears and `p4` beats the `coding-agent` twin on shared connections. |
-| **Prompt & skills plugin in `p4`** | `InstructionsKind` and `SkillsKind` are designed in `target-api.md`, but `plugins/prompt` is not ported into `apps/p4/plugins/` yet. | Porting `plugins/prompt` restores gate 1 and gives a concrete reference for an agent-profiles thing kind. |
-| **Sleeping workers & waker (`ERNDL-1414`)** | Workers currently stay alive for the full duration of any Durable sleep. | Server-side waker lets parked graph waits and long-running agents hibernate cleanly. |
-| **Subagent usage in `coding-agent` (`pi.appendUsage()`)** | Shipped in `#140`: committed per-model usage (including helpers and compactions) and twin `pi.appendUsage()` calls now count in Pi's session totals. `UsageDoc.tools` (codemode `classify()` / `generateImages()`) still stays panel-only because `pi-durable` stores tool usage by tool name without model identity while `pi.appendUsage()` requires a provider and model. | If `pi-durable` stores tool usage by model (or `coding-agent` allows model-less `pi.appendUsage()`), codemode model-tool spend can count in Pi's session totals too. |
-| **Codemode parity gaps (`pi-durable` vs `coding-agent`)** | `pi-durable` `1.8.0`'s codemode does not yet forward `sessionId` to `models.classify()` / `models.generateImages()` or the 3rd `{ aspectRatio, size }` argument to `generateImages()`. | Once `pi-durable` adds them, agents' scripts get full parity with Pi's codemode automatically. |
+| **Built-in `p4` subagents (`ERNDL-1266`)** | Still planned: single `subagent` tool (`subagents.tools`), flat named background conversations, no DAGs, peer messaging, recursive budgets, or profiles. | If `ERNDL-1266` adds DAGs/messaging or keeps `pi.sessions.subagents` closed to external plugins. |
+| **External plugin access to `AgentKind.conversations`** | Still base-internal (`pi.sessions.subagents`, not exported from `/v1/worker`, first plugin wins); `AgentStore.choose()` rejects unreported conversations with `noConversation`, and `reporter.ts` ignores them for `pending`. | Opening the registry (or a supported hook/replacement pattern) unlocks prototyping `pi-agents` cleanly on `p4`. |
+| **`p4` terminal / TUI story** | Web + bundled/signed macOS app (`apps/p4-mac`); `apps/p4-windows` now has MSIX packaging but still runs against `StandInChannel` pending the Windows local-user socket boundary (`ERNDL-1059`/`ERNDL-1088`), and no TUI is on the roadmap. | If `p4` ships a TUI, `p4`-native successor becomes viable; otherwise `pi-agents` stays dual-target for CLI users. |
+| **Native MCP in `p4`** | **Landed (`ERNDL-1572`, `plugins/mcp`)**: server-owned Streamable HTTP (with OAuth in `secrets`) and stdio (on This device) MCP servers exposed behind agents' codemode (`pi__mcp__server__*`). Gate 4 cleared (though `/v1` is still private `0.0.1` and churning). | Once `@earendil-works/p4` stabilizes/publishes and `ERNDL-1266` clarifies subagents, `p4` cleanly beats the `coding-agent` twin on shared connections. |
+| **Prompt & skills plugin in `p4`** | **`plugins/prompt` landed** (`InstructionsKind` in `ERNDL-1528`, watched per-location `AGENTS.md`/`CLAUDE.md` loads in `ERNDL-1529`/`ERNDL-1629`), clearing gate 1 and giving a concrete reference for an agent-profiles thing kind. `SkillsKind` (`ERNDL-1259`) remains planned. | Landing `SkillsKind` completes prompt parity with `coding-agent`. |
+| **Sleeping workers & waker (`ERNDL-1414`)** | Still planned: workers stay alive for the full duration of any Durable sleep. | Server-side waker lets parked graph waits and long-running agents hibernate cleanly. |
+| **Subagent usage in `coding-agent` (`pi.appendUsage()`)** | Shipped in `#140`: committed per-model usage (including helpers and compactions) and twin `pi.appendUsage()` calls count in Pi's session totals (post-1.9.0 `main` `ef2c4592f` also fixed exported HTML headers to count them). `UsageDoc.tools` (codemode `classify()` / `generateImages()`) still stays panel-only because `pi-durable` stores tool usage by tool name without model identity while `pi.appendUsage()` requires a provider and model. | If `pi-durable` stores tool usage by model (or `coding-agent` allows model-less `pi.appendUsage()`), codemode model-tool spend can count in Pi's session totals too. |
+| **Codemode parity gaps (`pi-durable` vs `coding-agent`)** | Still present in `pi-durable` `1.9.0`: `packages/durable/src/codemode/models.ts` does not yet forward `sessionId` to `models.classify()` / `models.generateImages()` or the 3rd `{ aspectRatio, size }` argument to `generateImages()`. | Once `pi-durable` adds them, agents' scripts get full parity with Pi's codemode automatically. |
 
 ## Upstream Status Check
 
@@ -185,9 +192,13 @@ these four gates:
   `src/host/tools.ts`, `src/pi/`, `src/ui/`, or the shared model runtime, and
   for newly unlocked extension APIs.
 - Re-verify logic that `pi-agents` mirrors from Pi so it does not drift:
-  `validateMcpServerConfig()` and `mcpNamespace()` in `src/host/twin.ts`,
-  `CODEMODE_PROMPT` in `src/host/tools.ts`, and `printableText()` in
-  `src/ui/stream.ts` (mirrors `Input.handleInput`).
+  `validateMcpServerConfig()`, `mcpNamespace()`, `serverSummary()`,
+  `wordMatchesNamespace()`, and `matchingSubstringEntries()` in
+  `src/host/twin.ts`, `reachForToolCall()`, `isDeclarableInputSchema()`, and
+  `summary()` in `src/host/twin-tools.ts`, `resolveModelPattern()` in
+  `src/catalog/models.ts`, `CODEMODE_PROMPT` in
+  `src/host/tools.ts`, and `printableText()` in `src/ui/stream.ts` (mirrors
+  `Input.handleInput`).
 - Before writing a release changelog entry, verify every user-facing claim
   directly against the installed `node_modules/@earendil-works/*` packages
   (confirming the behavior actually reaches `pi-durable` agents, not just
@@ -209,6 +220,81 @@ Cover five points:
    newly unlocked extension features.
 
 ## Release Log
+
+### 2026-12-09 — Pi `1.9.0` (released `2026-12-09`, tag `1a6ac0bd5`; `main` inspected at `ef2c4592f`)
+
+- **`pi-agents`:** `v0.46.0` + the Pi `1.9.0` upgrade on
+  `@earendil-works/pi-durable` `1.9.0` (updated twin MCP reach matching for
+  `api()`, dotted namespaces, and case/punctuation-insensitive tool names;
+  excluded undeclarable deferred MCP tools from `tool_search` via
+  `callers: ["tools"]`; matched `mcpServerSummary()` colon-heading skipping;
+  preferred lowest model `rank` in `resolveModelPattern()`).
+- **`packages/durable` (`1.9.0`):**
+  - No breaking API changes.
+  - **Prompt-cache & token win (`ERNDL-1609`):** `planSystemEntry()` now
+    patches only changed prompt sections and tools in one `pi.system` entry
+    (via `pi-ai`'s `getToolStateChanges()`), instead of wiping and re-sending
+    the entire prompt or tool set when order changes (directly benefiting lazy
+    MCP server arrivals).
+  - **Codemode `api()` & discovery:** `api(...)` lookup, ~3× shorter
+    description, `inlineBudget` defaulting to `0`, `offeredToolsLine` for
+    non-text offered tools, dotted namespace calls (`tools.mcp.foo.bar()`),
+    case/punctuation-insensitive member resolution (`tools.Bash`), fixed
+    `searchTools(query, { namespace })` ranking, and `discoveryCatalog(agent)`
+    for priming subagents with namespace APIs (example 21).
+  - **`pi.live` v4 (`ERNDL-1581`):** generation and compaction retry backoffs
+    record `from` alongside `at` (auto-migrated). `pi.` prefix restriction
+    relaxed to convention-only (only built-in tasks `pi.generation`,
+    `pi.tool`, `pi.compaction` refused in hooks).
+- **`packages/coding-agent` / `pi-ai` / `pi-mcp` / `pi-codemode` / `pi-tui` (`1.9.0`):**
+  - No breaking changes. `packages/coding-agent` remains on `pi-agent-core` +
+    `ExtensionFactory`, so the headless tool twin remains necessary for CLI
+    usage.
+  - Added `isMcpInputSchemaDeclarable()` (`pi-mcp` + `coding-agent`): direct
+    MCP tools with provider-rejected parameter names (such as `$vectorSearch`)
+    demote to `codemode` and stay out of `tool_search`; `createMcpResultSchema()`
+    titles blocks `McpContent`; `mcpServerSummary()` skips colon-ending
+    headings; `StdioTransport` terminates the process group on self-exit.
+  - Added Google AI Ultra plan OAuth provider (`google-interactions`), model
+    `rank`/`label` fields, `pi.getAllTools()` `outputSchema`, and
+    `LLAMA_BASE_URL` catalog refresh fix. Post-1.9.0 `main` also fixed HTML
+    export counting `pi.appendUsage()` (`ef2c4592f`) and TUI `visibleWidth`
+    for box-drawing characters (`1b1a07069`).
+  - **Remaining parity gaps:** `pi-durable`'s `UsageDoc.tools` still lacks
+    model identity, and `packages/durable/src/codemode/models.ts` still omits
+    `sessionId` forwarding and `{ aspectRatio, size }` for `models.classify()` /
+    `models.generateImages()`.
+- **`apps/p4` readiness: 3/4 gates met, 1 partial** (up from 1/4 on `2026-12-04`;
+  27 built-in plugins — removed `admin` / Super Admin; added `files`,
+  `login-import`, `mcp`, `mentions`, `preferences`, `prompt`, `radius`, `ssh`,
+  `translations-de`):
+  1. Core harness & prompts: **met (minus Skills)** — `plugins/prompt` landed
+     (`InstructionsKind` + watched `AGENTS.md`/`CLAUDE.md` per location);
+     `SkillsKind` (`ERNDL-1259`) still planned.
+  2. Daily-driver surface: **met on web & macOS (still no TUI)** — added
+     `files`, `ssh`, `radius`, `@` mentions, pane-grid session layout,
+     self-hosting (`pi__control__plugins__apply`/`__restart`). `apps/p4-mac`
+     bundles Node + `p4` with signed/notarized DMG CI; `apps/p4-windows`
+     (renamed from `p3-windows`) has MSIX packaging but still runs against
+     `StandInChannel` pending the Windows local-user socket boundary.
+  3. Native subagents & codemode: **partial** — `codemode` has `api()`, dotted
+     namespaces, and minimal patching, but **`ERNDL-1266` (Subagents) is still
+     planned** and `pi.sessions.subagents` remains base-internal (not exported
+     from `/v1/worker`), blocking external plugins from `AgentKind.conversations`,
+     per-conversation `setModel`/`moveLocation`, and restart-time `pending`
+     recovery.
+  4. Native MCP & user plugins: **met (early API)** — **`plugins/mcp`
+     (`ERNDL-1572`) landed** with server-owned HTTP (OAuth in `secrets`) and
+     stdio (This device) MCP servers exposed behind agents' codemode; external
+     plugins load via `~/.pi/p4/<name>/plugins/`, `p4 apply`, and `/v1/testing`,
+     though `@earendil-works/p4` is still private `0.0.1` with frequent `/v1`
+     churn (e.g. `p4.*` -> `pi.*`, `CodingSessionParts` -> `SessionParts` +
+     `sidePart()`, branded IDs, roles/rungs rework).
+- **Decision:** stay on `coding-agent` for daily CLI use and hold off on a
+  full `p4` plugin port until `ERNDL-1266` lands and clarifies native subagents
+  and `pi.sessions.subagents` access. Safe prep work meanwhile: decouple
+  `src/agents/{creation,extensions,projection,spawn-support}.ts` from
+  `../host/*`.
 
 ### 2026-12-04 — Pi `1.8.0` (released `2026-12-03`, tag `867444aa6`; `main` inspected at `08a6827fd`)
 

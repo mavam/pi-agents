@@ -266,8 +266,9 @@ these tools, or a way to call the user's session's tools from outside its
 turns, agents use those instead.
 
 Each namespace of tools, such as an MCP server, is a group of its own, as
-in Pi: scripts see it listed with its description, and
-`describeNamespace()` returns its instructions. Configured MCP namespaces
+in Pi: scripts see it listed with its description, and `api()` (and
+`describeNamespace()`) returns its tools and instructions. Configured MCP
+namespaces
 are declared right away while their servers connect in the background, so
 agents see them on their first turn without stalling startup on slow or
 unreachable servers. Only calls that actually reach a connecting server wait for it, as in Pi

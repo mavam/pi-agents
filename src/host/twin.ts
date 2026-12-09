@@ -138,9 +138,21 @@ export function mcpNamespace(server: string): string {
   return `mcp__${server.replace(/-/g, "_")}`;
 }
 
-function firstLine(text: unknown): string {
+/** One-line MCP server summary, matching `pi-mcp`'s `mcpServerSummary()`. */
+function serverSummary(text: unknown): string {
   if (typeof text !== "string") return "";
-  return (text.trim().split("\n", 1)[0] ?? "").trim();
+  const lines = text
+    .trim()
+    .split("\n")
+    .map((line) => line.trim());
+  return (
+    lines.find((line) => line !== "" && !line.endsWith(":")) ?? lines[0] ?? ""
+  );
+}
+
+/** A name without case and punctuation, matching Pi's codemode and MCP comparison. */
+function comparable(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
 function isMcpExposure(value: unknown): value is McpExposure {
@@ -352,7 +364,7 @@ function toTwinMcpServer(
   return {
     name,
     namespace: mcpNamespace(name),
-    description: firstLine(normalized.description),
+    description: serverSummary(normalized.description),
     hasDirect,
     hasIndirect,
   };
@@ -451,13 +463,39 @@ function mergeMcpServers(
 }
 
 function wordMatchesNamespace(word: string, namespace: string): boolean {
-  if (word === namespace || word.startsWith(`${namespace}__`)) return true;
+  const lower = word.toLowerCase();
+  const nsLower = namespace.toLowerCase();
+  if (lower === nsLower || lower.startsWith(`${nsLower}__`)) return true;
   if (
-    namespace.length > TRUNCATED_MCP_PREFIX_LEN - 2 &&
-    TRUNCATED_MCP_TOOL.test(word) &&
-    word.startsWith(`${namespace}__`.slice(0, TRUNCATED_MCP_PREFIX_LEN))
+    nsLower.length > TRUNCATED_MCP_PREFIX_LEN - 2 &&
+    TRUNCATED_MCP_TOOL.test(lower) &&
+    lower.startsWith(`${nsLower}__`.slice(0, TRUNCATED_MCP_PREFIX_LEN))
   )
     return true;
+  // Relaxed case/punctuation match (e.g. `MCP__MyDocs__ping`, `mcpDocsPing`,
+  // `mcp_docs_ping`) at a word/camelCase boundary so `mcp__ab__ping` and
+  // `mcpAdapter` do not falsely match `mcp__a`.
+  const nsComp = comparable(namespace);
+  let consumed = 0;
+  for (let i = 0; i < word.length; i++) {
+    const ch = word[i] ?? "";
+    if (!/[a-zA-Z0-9]/.test(ch)) continue;
+    if (ch.toLowerCase() !== nsComp[consumed]) return false;
+    consumed += 1;
+    if (consumed === nsComp.length) {
+      const next = word[i + 1];
+      if (next === undefined || next === "_") return true;
+      if (next >= "A" && next <= "Z") {
+        const next2 = word[i + 2];
+        return (
+          ch < "A" ||
+          ch > "Z" ||
+          (next2 !== undefined && next2 >= "a" && next2 <= "z")
+        );
+      }
+      return false;
+    }
+  }
   return false;
 }
 
@@ -859,18 +897,19 @@ export class ToolTwin {
     );
     const matched = new Set<string>();
     for (const word of reach) {
+      const candidate = word.replace(/^tools__/i, "");
       // Exact MCP tool provenance: map directly to its owning MCP server,
       // without falling through to prefix matching.
-      const mcpOwner = this.mcpToolOwners.get(word);
+      const mcpOwner = this.mcpToolOwners.get(candidate);
       if (mcpOwner !== undefined) {
         matched.add(mcpOwner);
         continue;
       }
       // An active non-MCP tool (such as a shared extension tool placed in an
       // `mcp__*` namespace) belongs to no MCP server.
-      if (activeTools.has(word)) continue;
+      if (activeTools.has(candidate)) continue;
       for (const server of this.servers) {
-        if (wordMatchesNamespace(word, server.namespace))
+        if (wordMatchesNamespace(candidate, server.namespace))
           matched.add(server.namespace);
       }
     }
@@ -1087,9 +1126,10 @@ export class ToolTwin {
   ): ServerReadiness[] {
     const entries: ServerReadiness[] = [];
     for (const server of this.servers) {
+      const namespace = comparable(server.namespace);
       if (
         reach !== "all" &&
-        !reach.some((word) => word.includes(server.namespace))
+        !reach.some((word) => comparable(word).includes(namespace))
       )
         continue;
       const entry = this.readiness.get(server.namespace);
@@ -1100,8 +1140,9 @@ export class ToolTwin {
 
   /**
    * Pending startup deadline matching Pi's `reachesServer()` substring
-   * semantics (`word.includes(namespace)`), used when bounding Pi's MCP
-   * `tool_call` wait for shared extension tools that declare `reachesTools`.
+   * semantics (`comparable(word).includes(comparable(namespace))`), used when
+   * bounding Pi's MCP `tool_call` wait for shared extension tools that declare
+   * `reachesTools`.
    */
   private pendingSubstringDeadline(
     reach: "all" | readonly string[],

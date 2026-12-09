@@ -30,8 +30,11 @@ function partial(pattern: string, models: readonly Model<Api>[]) {
       model.id.toLowerCase().includes(needle) ||
       model.name?.toLowerCase().includes(needle),
   );
-  const aliases = matches.filter((model) => !SNAPSHOT.test(model.id));
-  const pool = aliases.length > 0 ? aliases : matches;
+  if (matches.length === 0) return undefined;
+  const lowestRank = Math.min(...matches.map((model) => model.rank ?? 0));
+  const ranked = matches.filter((model) => (model.rank ?? 0) === lowestRank);
+  const aliases = ranked.filter((model) => !SNAPSHOT.test(model.id));
+  const pool = aliases.length > 0 ? aliases : ranked;
   return [...pool].sort((left, right) => right.id.localeCompare(left.id))[0];
 }
 

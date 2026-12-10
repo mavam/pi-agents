@@ -199,24 +199,34 @@ Observers see what an agent did without changing it. A throw is reported
 with your namespace and never fails the agent. Contexts and values are
 detached and frozen.
 
-`onAgentResponse(ctx, message)` runs once per request that
-`onAgentRequest` sees, after the provider's final message: answers, tool
-calls, errors, and aborts alike. `ctx` is the request's context, with the
-same `requestId`, and `ctx.model` names the model that answered. The
-message carries the content, `usage`, `stopReason`, and `errorMessage`. A
-compaction summary's request gets one too. The agent doesn't wait for it.
+`onAgentResponse(ctx, message)` runs once per agent model call, after the
+provider's message settles: answers, tool calls, errors, and aborts alike.
+`ctx` shares the `requestId` of any `onAgentRequest` calls for that
+request (calls that fail before `onPayload` runs, such as credential
+errors, still emit `onAgentResponse` without a prior `onAgentRequest`),
+and `ctx.model` names the model that answered. The message carries the
+content, `usage`, `stopReason`, and `errorMessage`. Compaction summary
+requests get one too; for deferred providers it fires on the `deferred`
+handle rather than the later polled response. The agent doesn't wait for
+it, and pending notifications stop once the session closes.
 
 `onAgentToolStart(ctx, call)` runs before a tool call of an agent runs, and
 `onAgentToolEnd(ctx, call, result)` for every result it writes: executed
 calls and calls that never ran, such as blocked, invalid, interrupted, or
-aborted ones. `call` has the `id`, `name`, and `arguments`; a call a
-running tool made, such as one from a script, also has the `parentId` of
-that call. `result` has `isError` and the `output` the model gets. `ctx`
+aborted ones (internal codemode classifier and image calls are excluded).
+`call` has the `id`, `name`, and `arguments`; a call a running tool made,
+such as one from a script, also has the `parentId` of that call. `result`
+has `isError`, `output` (before output-size bounds and nested structured
+output validation), and `diagnostics` (carrying the error reason and code
+for blocked, invalid, unavailable, interrupted, or aborted calls). `ctx`
 has `sessionId`, `agent`, `state`, and `signal`.
 
 The call waits for tool observers, so keep them quick. A call that waited,
-for example for an approval, runs `onAgentToolStart` again when it wakes.
-On an abort, `onAgentToolEnd` delays the abort until it returns.
+for example for an approval or a connecting MCP server, runs
+`onAgentToolStart` again when it wakes. On crash recovery mid-execution, or
+for rejected and invalid calls, `onAgentToolEnd` can run without a
+preceding `onAgentToolStart` in the current process. On an abort,
+`onAgentToolEnd` delays the abort until it returns.
 
 Pi's own events cover the parent. To follow agents' lifecycle, such as when
 one finishes, listen to [`pi-agents:state`](./architecture.md#state-snapshots).

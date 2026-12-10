@@ -180,6 +180,9 @@ describe("agent lifecycle hooks", () => {
           onAgentToolStart: () => {
             throw new Error("observer failed");
           },
+          onAgentResponse: () => {
+            throw new Error("response failed");
+          },
         },
         {
           namespace: "trace",
@@ -188,10 +191,12 @@ describe("agent lifecycle hooks", () => {
             return { parent: ctx.parent.toolCallId };
           },
           onAgentRequest: (ctx) => {
+            expect(Object.isFrozen(ctx)).toBe(true);
             requests.push(ctx);
             return undefined;
           },
           onAgentResponse: (ctx, message) => {
+            expect(Object.isFrozen(ctx)).toBe(true);
             responses.push({ ctx, stopReason: message.stopReason });
           },
           onAgentToolStart: (ctx, call) => {
@@ -242,6 +247,182 @@ describe("agent lifecycle hooks", () => {
     expect(reports).toContain(
       "Agent extension broken: onAgentToolStart failed: observer failed",
     );
+    expect(reports).toContain(
+      "Agent extension broken: onAgentResponse failed: response failed",
+    );
+  });
+
+  test("tool observers report diagnostics, skip internal codemode model calls, and stop reporting after dispose", async () => {
+    const { faux, models } = createFaux();
+    models.setProvider({
+      id: "cls",
+      chat: [],
+      image: [],
+      classifier: [
+        {
+          id: "cls-1",
+          name: "Classifier",
+          api: "pi-decision",
+          provider: "cls",
+          baseUrl: "https://example.invalid",
+          input: ["text"],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: 1000,
+        },
+      ],
+      classify: async (_model, _ctx, _opts) => ({
+        answers: { ok: true },
+        stopReason: "stop",
+      }),
+    });
+    const starts: AgentToolCall[] = [];
+    const ends: { call: AgentToolCall; result: AgentToolResult }[] = [];
+    const step: FauxResponseFactory = (context) => {
+      const last = context.messages.at(-1);
+      if (last?.role === "toolResult") {
+        const text = last.content
+          .map((block) => (block.type === "text" ? block.text : ""))
+          .join("");
+        return fauxAssistantMessage(`result:${text}`);
+      }
+      const job = lastUserText(context);
+      if (job === "missing-tool")
+        return fauxAssistantMessage([fauxToolCall("no_such_tool", {})], {
+          stopReason: "toolUse",
+        });
+      if (job === "codemode-nested")
+        return fauxAssistantMessage(
+          [
+            fauxToolCall("codemode", {
+              code: `await tools.agent_status({});
+await models.classify("cls/cls-1", { state: {}, questions: { ok: { type: "bool", instructions: "ok?", criteria: { true: "yes", false: "no" } } } });
+return "ok";`,
+            }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      if (job === "bad-spawn")
+        return fauxAssistantMessage(
+          [
+            fauxToolCall("agent_spawn", {
+              agents: [{ name: "helper", job: "help" }],
+            }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      return fauxAssistantMessage("done");
+    };
+    faux.setResponses(Array.from({ length: 20 }, () => step));
+    const service = await open({
+      models,
+      hooks: [
+        {
+          namespace: "obs",
+          onAgentSpawn: () => {
+            throw new Error("spawn denied");
+          },
+          onAgentToolStart: (_ctx, call) => {
+            starts.push(call);
+          },
+          onAgentToolEnd: (_ctx, call, result) => {
+            ends.push({ call, result });
+          },
+        },
+      ],
+    });
+    const graph = await service.spawnGraph({
+      agents: [
+        spawn("bad", "missing-tool"),
+        { ...spawn("cm", "codemode-nested"), tools: ["codemode"] },
+        { ...spawn("spawner", "bad-spawn"), spawn: true },
+      ],
+    });
+    await service.wait([graph.id]);
+
+    // Rejected calls reach `onAgentToolEnd` with diagnostics and no `onAgentToolStart`.
+    expect(starts.some((call) => call.name === "no_such_tool")).toBe(false);
+    const missing = ends.find((each) => each.call.name === "no_such_tool");
+    expect(missing?.result.isError).toBe(true);
+    expect(missing?.result.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "tool_unavailable" }),
+      ]),
+    );
+
+    // Nested calls carry `parentId`, and internal `pi.codemode.*` model calls are skipped.
+    const cmCall = starts.find((call) => call.name === "codemode");
+    const nested = starts.find((call) => call.name === "agent_status");
+    expect(cmCall).toBeDefined();
+    expect(nested?.parentId).toBe(cmCall?.id);
+    expect(
+      [...starts, ...ends.map((each) => each.call)].some((call) =>
+        call.name.startsWith("pi.codemode."),
+      ),
+    ).toBe(false);
+
+    // A throwing `onAgentSpawn` fails the spawn with no helper created.
+    expect(service.get("spawner")?.result?.text).toContain(
+      "Agent extension obs: onAgentSpawn failed: spawn denied",
+    );
+    expect(
+      service.list().some((agent) => agent.name === "spawner.helper"),
+    ).toBe(false);
+
+    // `AgentRequestHooks.dispose()` suppresses responses that settle afterwards.
+    const harness = hostOf(service).harness.harness;
+    const agentId = Object.keys(
+      (await harness.snapshot(AgentsDoc, CONTEXT))?.agents ?? {},
+    )[0];
+    const identity = await harness.snapshot(
+      ProviderDoc,
+      Number(agentId) as ConversationId,
+      CONTEXT,
+    );
+    if (!identity) throw new Error("expected provider identity");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let lateResponses = 0;
+    let lateReports = 0;
+    const facade = new AgentRequestHooks(
+      models,
+      "test-parent",
+      [
+        {
+          namespace: "late",
+          onAgentResponse: () => {
+            lateResponses += 1;
+            throw new Error("should not run after dispose");
+          },
+        },
+      ],
+      () => {
+        lateReports += 1;
+      },
+    );
+    await facade.start(harness);
+    faux.setResponses([
+      async () => {
+        await gate;
+        return fauxAssistantMessage("late");
+      },
+    ]);
+    const pending = facade.models
+      .streamSimple(
+        faux.getModel(),
+        { messages: [] },
+        {
+          sessionId: identity.sessionId,
+        },
+      )
+      .result();
+    facade.dispose();
+    release();
+    await pending;
+    await briefly();
+    expect(lateResponses).toBe(0);
+    expect(lateReports).toBe(0);
   });
 
   test("before-request hooks hold model calls; stopping ends a hold", async () => {

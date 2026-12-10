@@ -270,12 +270,15 @@ export class SessionHost {
         this.report(
           new Error(`${twinExtensions.error}; agents get no extension tools`),
         );
+      const reportHook = (error: Error) => {
+        if (this.epoch === epoch) this.report(error);
+      };
       const models = await resolveModels(modelRegistry);
       const extensions = createAgentExtensions({
         ...(limit === undefined ? {} : { maxWorkingAgents: limit }),
         hooks: [
           ...beforeRequestHooks(sessionId, this.hooks),
-          ...toolHooks(sessionId, this.hooks, (error) => this.report(error)),
+          ...toolHooks(sessionId, this.hooks, reportHook),
         ],
         inheritExtensionState: inheritAgentState(sessionId, this.hooks),
         prompt: { trusted: () => this.trusted, skills: this.skills.get },
@@ -298,7 +301,7 @@ export class SessionHost {
         lifecycle: {
           sessionId,
           hooks: this.hooks,
-          report: (error) => this.report(error),
+          report: reportHook,
         },
         onReport,
         twin: {

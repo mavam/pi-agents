@@ -94,10 +94,19 @@ export interface AgentToolContext {
   readonly signal?: AbortSignal;
 }
 
+export interface AgentToolDiagnostic {
+  readonly severity: "info" | "warn" | "error";
+  readonly message: string;
+  readonly code?: string;
+}
+
 export interface AgentToolResult {
   readonly isError: boolean;
   /** What the model gets, if the result carries it. */
   readonly output?: ToolResultMessage["content"];
+  /** Model-visible diagnostics, such as why a call was blocked, invalid,
+   * interrupted, or aborted. */
+  readonly diagnostics?: readonly AgentToolDiagnostic[];
 }
 
 export interface AgentHooks {
@@ -125,8 +134,8 @@ export interface AgentHooks {
   readonly beforeAgentRequest?: (
     ctx: AgentBeforeRequestContext,
   ) => void | Promise<void>;
-  /** Observes each terminal response, failed and aborted ones too, of a
-   * request `onAgentRequest` sees. A throw is reported. */
+  /** Observes each model response (including errors, aborts, and deferred
+   * handles) of an agent request. A throw is reported. */
   readonly onAgentResponse?: (
     ctx: AgentRequestContext,
     message: AssistantMessage,

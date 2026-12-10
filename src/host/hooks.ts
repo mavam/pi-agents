@@ -16,6 +16,7 @@ import {
   type HookRegistration,
   hook,
   ProviderDoc,
+  type ToolExecutionResult,
   type ToolHookCall,
   ToolTask,
 } from "@earendil-works/pi-durable";
@@ -28,6 +29,7 @@ import type {
   AgentRequestContext,
   AgentToolCall,
   AgentToolContext,
+  AgentToolResult,
   ReadonlyAgentExtensionValue,
 } from "../hooks.js";
 import {
@@ -36,6 +38,7 @@ import {
   freezeValue,
   hookError,
 } from "./hook-state.js";
+import { isCodemodeModelTool } from "./tools.js";
 
 /** Where a failing observer is reported; it never fails the agent. */
 export type HookReporter = (error: Error) => void;
@@ -181,34 +184,60 @@ function toolCallOf(call: ToolHookCall): AgentToolCall {
   });
 }
 
+/** A tool result as the tool hooks show it: detached and frozen. */
+function toolResultOf(result: ToolExecutionResult): AgentToolResult {
+  return freezeValue({
+    isError: result.isError === true,
+    ...(result.output ? { output: structuredClone(result.output) } : {}),
+    ...(result.diagnostics?.length
+      ? {
+          diagnostics: result.diagnostics.map((diagnostic) => ({
+            severity: diagnostic.severity,
+            message: diagnostic.message,
+            ...(diagnostic.code !== undefined ? { code: diagnostic.code } : {}),
+          })),
+        }
+      : {}),
+  });
+}
+
 /**
  * Each extension's tool observers as one pi-durable tool hook. They see the
- * calls of agents only, never block or change one, and a failure is
- * reported instead of failing the call.
+ * calls of agents only (excluding internal codemode model tools), never
+ * block or change one, and a failure is reported instead of failing the call.
  */
 export function toolHooks(
   sessionId: string,
   hooks: readonly AgentHooks[],
   report: HookReporter,
 ): HookRegistration[] {
-  const observers = hooks.filter(
-    (hook) => hook.onAgentToolStart || hook.onAgentToolEnd,
-  );
-  if (observers.length === 0) return [];
+  const startObservers = hooks.filter((hook) => hook.onAgentToolStart);
+  const endObservers = hooks.filter((hook) => hook.onAgentToolEnd);
+  if (startObservers.length === 0 && endObservers.length === 0) return [];
   const observe = async (
     name: "onAgentToolStart" | "onAgentToolEnd",
+    observers: readonly AgentHooks[],
     api: HookApi,
     context: Context,
-    run: (hook: AgentHooks, ctx: AgentToolContext) => unknown,
+    prepare: () => (hook: AgentHooks, ctx: AgentToolContext) => unknown,
   ): Promise<undefined> => {
+    if (observers.length === 0) return undefined;
     const id = String(api.conversationId);
     const agent = (await api.snapshot(AgentsDoc, context))?.agents[id];
     if (!agent) return undefined;
     const all = agent.extensionState ?? {};
     const signal = context.abortSignal;
+    signal?.throwIfAborted();
     const identity = Object.freeze({ id, name: agent.name });
+    let run: (hook: AgentHooks, ctx: AgentToolContext) => unknown;
+    try {
+      run = prepare();
+    } catch (error) {
+      report(hookError("pi-agents", name, error));
+      return undefined;
+    }
     for (const hook of observers) {
-      if (!hook[name]) continue;
+      signal?.throwIfAborted();
       try {
         await abortable(
           Promise.resolve(
@@ -227,7 +256,7 @@ export function toolHooks(
           signal,
         );
       } catch (error) {
-        if (signal?.aborted) return undefined;
+        signal?.throwIfAborted();
         report(hookError(hook.namespace, name, error));
       }
     }
@@ -235,23 +264,22 @@ export function toolHooks(
   };
   return [
     hook(ToolTask, {
-      beforeTool: (call, api, context) =>
-        observe("onAgentToolStart", api, context, (hook, ctx) =>
-          hook.onAgentToolStart?.(ctx, toolCallOf(call)),
-        ),
-      afterTool: (call, result, api, context) =>
-        observe("onAgentToolEnd", api, context, (hook, ctx) =>
-          hook.onAgentToolEnd?.(
-            ctx,
-            toolCallOf(call),
-            freezeValue({
-              isError: result.isError === true,
-              ...(result.output
-                ? { output: structuredClone(result.output) }
-                : {}),
-            }),
-          ),
-        ),
+      beforeTool: (call, api, context) => {
+        if (isCodemodeModelTool(call.name)) return undefined;
+        return observe("onAgentToolStart", startObservers, api, context, () => {
+          const detachedCall = toolCallOf(call);
+          return (hook, ctx) => hook.onAgentToolStart?.(ctx, detachedCall);
+        });
+      },
+      afterTool: (call, result, api, context) => {
+        if (isCodemodeModelTool(call.name)) return undefined;
+        return observe("onAgentToolEnd", endObservers, api, context, () => {
+          const detachedCall = toolCallOf(call);
+          const detachedResult = toolResultOf(result);
+          return (hook, ctx) =>
+            hook.onAgentToolEnd?.(ctx, detachedCall, detachedResult);
+        });
+      },
     }),
   ];
 }
@@ -261,6 +289,7 @@ export class AgentRequestHooks {
   private agents: AgentsState["agents"] = {};
   private readonly identities = new Map<string, string>();
   private unsubscribe?: () => void;
+  private disposed = false;
 
   constructor(
     models: Models,
@@ -282,18 +311,19 @@ export class AgentRequestHooks {
       const contextOf = (
         namespace: string,
         dispatched: { provider: string; api: string; id: string },
-      ): AgentRequestContext => ({
-        sessionId: this.sessionId,
-        agent: identity,
-        requestId,
-        model: Object.freeze({
-          provider: dispatched.provider,
-          api: dispatched.api,
-          id: dispatched.id,
-        }),
-        state: Object.hasOwn(state, namespace) ? state[namespace] : undefined,
-        signal,
-      });
+      ): AgentRequestContext =>
+        Object.freeze({
+          sessionId: this.sessionId,
+          agent: identity,
+          requestId,
+          model: Object.freeze({
+            provider: dispatched.provider,
+            api: dispatched.api,
+            id: dispatched.id,
+          }),
+          state: Object.hasOwn(state, namespace) ? state[namespace] : undefined,
+          signal,
+        });
       const stream = models.streamSimple(model, context, {
         ...options,
         onPayload: async (payload, actualModel) => {
@@ -329,10 +359,10 @@ export class AgentRequestHooks {
         },
       });
       if (this.hooks.some((hook) => hook.onAgentResponse))
-        void stream.result().then(
-          (message) => this.respond(message, contextOf),
-          () => {},
-        );
+        void stream
+          .result()
+          .then((message) => this.respond(message, contextOf))
+          .catch(() => {});
       return stream;
     };
     const completeSimple: Models["completeSimple"] = (
@@ -358,18 +388,28 @@ export class AgentRequestHooks {
       model: { provider: string; api: string; id: string },
     ) => AgentRequestContext,
   ): Promise<void> {
-    const detached = freezeValue(structuredClone(message));
+    if (this.disposed) return;
+    let detached: AssistantMessage;
+    try {
+      detached = freezeValue(structuredClone(message));
+    } catch (error) {
+      if (!this.disposed)
+        this.report(hookError("pi-agents", "onAgentResponse", error));
+      return;
+    }
     const model = {
       provider: message.provider,
       api: message.api,
       id: message.model,
     };
     for (const hook of this.hooks) {
+      if (this.disposed) return;
       if (!hook.onAgentResponse) continue;
       try {
         await hook.onAgentResponse(contextOf(hook.namespace, model), detached);
       } catch (error) {
-        this.report(hookError(hook.namespace, "onAgentResponse", error));
+        if (!this.disposed)
+          this.report(hookError(hook.namespace, "onAgentResponse", error));
       }
     }
   }
@@ -429,6 +469,7 @@ export class AgentRequestHooks {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.unsubscribe?.();
     this.unsubscribe = undefined;
     this.identities.clear();

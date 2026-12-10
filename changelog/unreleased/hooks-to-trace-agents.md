@@ -3,6 +3,8 @@ title: Hooks to trace agents
 type: feature
 authors:
   - wyattjoh
+prs:
+  - 143
 created: 2026-12-10T10:21:47.752Z
 ---
 

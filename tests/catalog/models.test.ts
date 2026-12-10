@@ -35,6 +35,28 @@ describe("resolveModelPattern", () => {
     });
   });
 
+  test("partial patterns prefer the lowest model rank over aliases", () => {
+    const ranked = [
+      {
+        provider: "llama.cpp",
+        id: "qwen3.8-draft",
+        name: "Qwen 3.8 Draft",
+        rank: 4,
+      },
+      {
+        provider: "llama.cpp",
+        id: "qwen3.8-coder-20261201",
+        name: "Qwen 3.8 Coder",
+        rank: 1,
+      },
+    ] as unknown as Model<Api>[];
+    expect(resolveModelPattern("qwen3.8", ranked)).toEqual({
+      ok: true,
+      provider: "llama.cpp",
+      modelId: "qwen3.8-coder-20261201",
+    });
+  });
+
   test("unknown patterns point to pi --list-models", () => {
     const resolution = resolveModelPattern("llama", models);
     expect(resolution.ok).toBe(false);

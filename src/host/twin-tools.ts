@@ -4,9 +4,9 @@
  * them, as in Pi.
  *
  * Each namespace, such as an MCP server, gets an extension of its own, so
- * codemode lists it with its description and `describeNamespace()` returns
- * its instructions. Tools without a namespace, `tool_search`, and the
- * namespace listing for agents without codemode are in the base extension.
+ * codemode lists it with its description and `api()` / `describeNamespace()`
+ * return its tools and instructions. Tools without a namespace, `tool_search`,
+ * and the namespace listing for agents without codemode are in the base extension.
  * The twin's tools change as servers connect, so the extensions are
  * installed again whenever they do; agents select them by name, and the
  * service updates their selection as namespaces come and go.
@@ -35,12 +35,14 @@ import {
 } from "@earendil-works/pi-durable/tool-search";
 import type { TSchema } from "typebox";
 import type { ToolPromptContribution } from "./tools.js";
-import type {
-  McpReach,
-  ToolTwin,
-  TwinMcpServer,
-  TwinResult,
-  TwinTool,
+import {
+  comparable,
+  extractToolCandidate,
+  type McpReach,
+  type ToolTwin,
+  type TwinMcpServer,
+  type TwinResult,
+  type TwinTool,
 } from "./twin.js";
 
 export const TWIN_EXTENSION = "pi-agents-twin";
@@ -53,12 +55,16 @@ export function isTwinNamespace(name: string): boolean {
   return name.startsWith(NAMESPACE_EXTENSION);
 }
 
+/** Discovery globals that read live agent tools through `api.agent()`. */
+const CODEMODE_DISCOVERY_PATTERNS =
+  /\b(api\s*\(|(searchTools|describeNamespace|describeTool)\b)/;
+
 /**
  * Script globals and MCP resource tools that enumerate or reach any MCP
  * server, matching Pi's codemode and MCP extensions.
  */
 const CODEMODE_ALL_PATTERNS =
-  /\b(searchTools|describeNamespace|describeTool|ALL_TOOLS|list_mcp_resources|list_mcp_resource_templates|read_mcp_resource)\b/;
+  /\b(api\s*\(|(searchTools|describeNamespace|describeTool|ALL_TOOLS|list_mcp_resources|list_mcp_resource_templates|read_mcp_resource)\b)/;
 
 /** MCP resource tools that reach every connected server, matching Pi's MCP extension. */
 const MCP_RESOURCE_TOOLS = new Set([
@@ -66,6 +72,20 @@ const MCP_RESOURCE_TOOLS = new Set([
   "list_mcp_resource_templates",
   "read_mcp_resource",
 ]);
+
+/** Normalized forms of MCP resource tools for case/punctuation-relaxed codemode calls. */
+const MCP_RESOURCE_TOOLS_COMPARABLE = new Set(
+  [...MCP_RESOURCE_TOOLS].map(comparable),
+);
+
+/** Whether a `codemode` call's script invokes a live discovery global. */
+export function usesCodemodeDiscovery(args: unknown): boolean {
+  const code =
+    typeof args === "object" && args !== null && !Array.isArray(args)
+      ? (args as { code?: unknown }).code
+      : undefined;
+  return typeof code === "string" && CODEMODE_DISCOVERY_PATTERNS.test(code);
+}
 
 /**
  * Which MCP servers a tool call may reach, matching Pi's `reachesTools`
@@ -81,9 +101,19 @@ export function reachForToolCall(
         ? (args as { code?: unknown }).code
         : undefined;
     if (typeof code !== "string") return undefined;
-    return CODEMODE_ALL_PATTERNS.test(code)
-      ? "all"
-      : (code.match(/\w+/g) ?? []);
+    if (CODEMODE_ALL_PATTERNS.test(code)) return "all";
+    const chains = (code.match(/\w+(?:\s*\.\s*\w+)*/g) ?? []).map((chain) =>
+      chain.replace(/\s*\.\s*/g, "__"),
+    );
+    for (const chain of chains) {
+      if (
+        MCP_RESOURCE_TOOLS_COMPARABLE.has(
+          comparable(extractToolCandidate(chain)),
+        )
+      )
+        return "all";
+    }
+    return chains;
   }
   if (name === TOOL_SEARCH_TOOL_NAME) return "indirect";
   if (MCP_RESOURCE_TOOLS.has(name)) return "all";
@@ -148,15 +178,54 @@ function textOf(result: TwinResult): string {
     .join("\n");
 }
 
+/** Property names every model provider accepts, matching `pi-mcp`'s `isMcpInputSchemaDeclarable()`. */
+const DECLARABLE_PROPERTY_NAME = /^[a-zA-Z0-9_.-]{1,64}$/;
+
+/**
+ * Whether every property name in `schema` is accepted by provider tool APIs.
+ * Deferred tools that fail this (such as MCP tools demoted off `direct` for
+ * `$vectorSearch`) stay callable from codemode scripts (`callers: ["tools"]`)
+ * and cannot be loaded into direct model declarations by `tool_search`.
+ */
+function isDeclarableInputSchema(schema: unknown): boolean {
+  if (Array.isArray(schema)) return schema.every(isDeclarableInputSchema);
+  if (typeof schema !== "object" || schema === null) return true;
+  return Object.entries(schema).every(([key, value]) => {
+    if (
+      key === "properties" &&
+      typeof value === "object" &&
+      value !== null &&
+      !Array.isArray(value)
+    ) {
+      return Object.entries(value).every(
+        ([name, property]) =>
+          DECLARABLE_PROPERTY_NAME.test(name) &&
+          isDeclarableInputSchema(property),
+      );
+    }
+    return (
+      key === "const" ||
+      key === "enum" ||
+      key === "default" ||
+      key === "examples" ||
+      isDeclarableInputSchema(value)
+    );
+  });
+}
+
 function proxy(twin: ToolTwin, tool: TwinTool): ToolRegistration {
   const { definition } = tool;
   const structuredOutputSchema = outputSchemaOf(definition);
+  const deferred = isDeferred(tool);
+  const scriptOnly =
+    deferred && !isDeclarableInputSchema(definition.parameters);
   return defineTool({
     name: definition.name,
     description: definition.description,
     parameters: definition.parameters as TSchema,
     ...(structuredOutputSchema === undefined ? {} : { structuredOutputSchema }),
-    ...(isDeferred(tool) ? { deferred: true as const } : {}),
+    ...(deferred ? { deferred: true as const } : {}),
+    ...(scriptOnly ? { callers: ["tools"] as const } : {}),
     // Tools reach other systems; only their authors know a rerun is safe.
     replay: replaySafe(tool) ? "safe" : "unsafe",
     ...(definition.prepareArguments
@@ -196,9 +265,12 @@ function proxy(twin: ToolTwin, tool: TwinTool): ToolRegistration {
   });
 }
 
-/** First line of a namespace's description, as Pi lists MCP servers. */
+/** One-line summary of a namespace's description, matching `pi-mcp`'s `mcpServerSummary()`. */
 function summary(text: string | undefined): string {
-  return (text?.split("\n", 1)[0] ?? "").trim();
+  const lines = (text?.trim() ?? "").split("\n").map((line) => line.trim());
+  return (
+    lines.find((line) => line !== "" && !line.endsWith(":")) ?? lines[0] ?? ""
+  );
 }
 
 /**
@@ -210,14 +282,23 @@ function summary(text: string | undefined): string {
 function namespacesSection(
   tools: readonly TwinTool[],
   servers: readonly TwinMcpServer[],
+  twin: ToolTwin | undefined,
 ): string[] | undefined {
   const namespaces = new Map<string, string>();
   for (const server of servers)
-    if (server.hasIndirect)
+    if (
+      server.hasIndirect &&
+      !(twin?.isServerSettled(server.namespace) ?? true)
+    )
       namespaces.set(server.namespace, server.description);
   for (const tool of tools) {
     const namespace = tool.info.namespace;
-    if (!isDeferred(tool) || !namespace) continue;
+    if (
+      !isDeferred(tool) ||
+      !namespace ||
+      !isDeclarableInputSchema(tool.definition.parameters)
+    )
+      continue;
     const text = summary(namespace.description);
     if (text || !namespaces.has(namespace.name))
       namespaces.set(namespace.name, text);
@@ -422,6 +503,7 @@ export class TwinTools {
         server.description,
         server.hasDirect,
         server.hasIndirect,
+        twin?.isServerSettled(server.namespace) ?? true,
       ]),
       prepared.map(({ tool: { info, definition }, contribution }) => {
         const outputSchema = outputSchemaOf(definition);
@@ -476,7 +558,11 @@ export class TwinTools {
           continue;
         }
         this.contributions.set(registration, contribution);
-        if (registration.deferred === true) deferred = true;
+        if (
+          registration.deferred === true &&
+          registration.callers === undefined
+        )
+          deferred = true;
         const namespace = namespaceOf(tool);
         if (!namespace) {
           ungrouped.push(registration);
@@ -498,8 +584,12 @@ export class TwinTools {
           groups.set(namespace.name, { namespace, tools: [registration] });
         }
       }
-    const hasDeferred =
-      deferred || servers.some((server) => server.hasIndirect);
+    const hasPendingIndirect = servers.some(
+      (server) =>
+        server.hasIndirect &&
+        !(twin?.isServerSettled(server.namespace) ?? true),
+    );
+    const hasDeferred = deferred || hasPendingIndirect;
     // Preserve pi-durable's `tool_search` whenever deferred MCP/twin tools
     // exist so agents without codemode can still discover and load them.
     const collidingSearch =
@@ -514,7 +604,7 @@ export class TwinTools {
     const baseTools = collidingSearch
       ? ungrouped.filter((tool) => tool.name !== TOOL_SEARCH_TOOL_NAME)
       : ungrouped;
-    const listing = namespacesSection(tools, servers);
+    const listing = namespacesSection(tools, servers, twin);
     const snapshotGeneration = ++this.installGeneration;
     this.base = defineExtension({
       name: TWIN_EXTENSION,

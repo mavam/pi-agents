@@ -266,15 +266,18 @@ these tools, or a way to call the user's session's tools from outside its
 turns, agents use those instead.
 
 Each namespace of tools, such as an MCP server, is a group of its own, as
-in Pi: scripts see it listed with its description, and
-`describeNamespace()` returns its instructions. Configured MCP namespaces
+in Pi: scripts see it listed with its description, `api()` returns its tools
+and short instructions, and `describeNamespace()` returns its full
+instructions. Configured MCP namespaces
 are declared right away while their servers connect in the background, so
 agents see them on their first turn without stalling startup on slow or
 unreachable servers. Only calls that actually reach a connecting server wait for it, as in Pi
-(and recovery waits only for servers needed by unfinished tool calls, or up
-to the startup budget for pending servers when a `codemode` call was
-interrupted before saving its initial tool catalog), while servers with
-`direct` tools are waited for once before agents start work. Namespaces
+(discovery calls such as `api()` wait for all connecting servers, and
+recovery waits for servers needed by unfinished tool calls — or up to the
+startup budget for pending servers when a `codemode` call was interrupted
+before saving its initial tool catalog or invokes a live discovery global),
+while servers with `direct` tools are waited for once before agents start
+work. Namespaces
 that appear or disappear later still update every agent's selection.
 
 The twin is separate from the user's session: it connects to the servers

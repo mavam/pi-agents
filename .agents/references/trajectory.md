@@ -143,7 +143,7 @@ Revisit and refine these assumptions on every Pi release:
 | **External plugin access to `AgentKind.conversations`** | Still base-internal (`pi.sessions.subagents`, not exported from `/v1/worker`, first plugin wins); `AgentStore.choose()` rejects unreported conversations with `noConversation`, and `reporter.ts` ignores them for `pending`. | Opening the registry (or a supported hook/replacement pattern) unlocks prototyping `pi-agents` cleanly on `p4`. |
 | **`p4` terminal / TUI story** | Web + bundled/signed macOS app (`apps/p4-mac`); `apps/p4-windows` now has MSIX packaging but still runs against `StandInChannel` pending the Windows local-user socket boundary (`ERNDL-1059`/`ERNDL-1088`), and no TUI is on the roadmap. | If `p4` ships a TUI, `p4`-native successor becomes viable; otherwise `pi-agents` stays dual-target for CLI users. |
 | **Native MCP in `p4`** | **Landed (`ERNDL-1572`, `plugins/mcp`)**: server-owned Streamable HTTP (with OAuth in `secrets`) and stdio (on This device) MCP servers exposed behind agents' codemode (`pi__mcp__server__*`). Gate 4 cleared (though `/v1` is still private `0.0.1` and churning). | Once `@earendil-works/p4` stabilizes/publishes and `ERNDL-1266` clarifies subagents, `p4` cleanly beats the `coding-agent` twin on shared connections. |
-| **Prompt & skills plugin in `p4`** | **`plugins/prompt` landed** (`InstructionsKind` in `ERNDL-1528`, watched per-location `AGENTS.md`/`CLAUDE.md` loads in `ERNDL-1529`/`ERNDL-1629`), clearing gate 1 and giving a concrete reference for an agent-profiles thing kind. `SkillsKind` (`ERNDL-1259`) remains planned. | Landing `SkillsKind` completes prompt parity with `coding-agent`. |
+| **Prompt & skills plugin in `p4`** | **`plugins/prompt` landed** (`InstructionsKind` in `ERNDL-1528`, watched per-location `AGENTS.md`/`CLAUDE.md` loads in `ERNDL-1529`/`ERNDL-1629`), giving a concrete reference for an agent-profiles thing kind. `SkillsKind` (`ERNDL-1259`) remains planned, keeping gate 1 partial. | Landing `SkillsKind` clears gate 1 and completes prompt parity with `coding-agent`. |
 | **Sleeping workers & waker (`ERNDL-1414`)** | Still planned: workers stay alive for the full duration of any Durable sleep. | Server-side waker lets parked graph waits and long-running agents hibernate cleanly. |
 | **Subagent usage in `coding-agent` (`pi.appendUsage()`)** | Shipped in `#140`: committed per-model usage (including helpers and compactions) and twin `pi.appendUsage()` calls count in Pi's session totals (post-1.9.0 `main` `ef2c4592f` also fixed exported HTML headers to count them). `UsageDoc.tools` (codemode `classify()` / `generateImages()`) still stays panel-only because `pi-durable` stores tool usage by tool name without model identity while `pi.appendUsage()` requires a provider and model. | If `pi-durable` stores tool usage by model (or `coding-agent` allows model-less `pi.appendUsage()`), codemode model-tool spend can count in Pi's session totals too. |
 | **Codemode parity gaps (`pi-durable` vs `coding-agent`)** | Still present in `pi-durable` `1.9.0`: `packages/durable/src/codemode/models.ts` does not yet forward `sessionId` to `models.classify()` / `models.generateImages()` or the 3rd `{ aspectRatio, size }` argument to `generateImages()`. | Once `pi-durable` adds them, agents' scripts get full parity with Pi's codemode automatically. |
@@ -236,8 +236,9 @@ Cover five points:
     (via `pi-ai`'s `getToolStateChanges()`), instead of wiping and re-sending
     the entire prompt or tool set when order changes (directly benefiting lazy
     MCP server arrivals).
-  - **Codemode `api()` & discovery:** `api(...)` lookup, ~3× shorter
-    description, `inlineBudget` defaulting to `0`, `offeredToolsLine` for
+  - **Codemode `api()` & discovery:** `api(...)` lookup, shorter description
+    (2,445 -> 1,978 chars in Durable with `models` enabled; base description
+    ~3× shorter), `inlineBudget` defaulting to `0`, `offeredToolsLine` for
     non-text offered tools, dotted namespace calls (`tools.mcp.foo.bar()`),
     case/punctuation-insensitive member resolution (`tools.Bash`), fixed
     `searchTools(query, { namespace })` ranking, and `discoveryCatalog(agent)`
@@ -264,13 +265,13 @@ Cover five points:
     model identity, and `packages/durable/src/codemode/models.ts` still omits
     `sessionId` forwarding and `{ aspectRatio, size }` for `models.classify()` /
     `models.generateImages()`.
-- **`apps/p4` readiness: 3/4 gates met, 1 partial** (up from 1/4 on `2026-12-04`;
-  27 built-in plugins — removed `admin` / Super Admin; added `files`,
-  `login-import`, `mcp`, `mentions`, `preferences`, `prompt`, `radius`, `ssh`,
-  `translations-de`):
-  1. Core harness & prompts: **met (minus Skills)** — `plugins/prompt` landed
+- **`apps/p4` readiness: 2/4 gates met, 2 partial** (up from 1/4 met, 3 partial
+  on `2026-12-04`; 27 built-in plugins — removed `admin` / Super Admin; added
+  `files`, `login-import`, `mcp`, `mentions`, `preferences`, `prompt`,
+  `radius`, `ssh`, `translations-de`):
+  1. Core harness & prompts: **partial** — `plugins/prompt` landed
      (`InstructionsKind` + watched `AGENTS.md`/`CLAUDE.md` per location);
-     `SkillsKind` (`ERNDL-1259`) still planned.
+     only `SkillsKind` (`ERNDL-1259`) remains planned.
   2. Daily-driver surface: **met on web & macOS (still no TUI)** — added
      `files`, `ssh`, `radius`, `@` mentions, pane-grid session layout,
      self-hosting (`pi__control__plugins__apply`/`__restart`). `apps/p4-mac`

@@ -35,7 +35,7 @@ describe("resolveModelPattern", () => {
     });
   });
 
-  test("partial patterns prefer the lowest model rank", () => {
+  test("partial patterns prefer the lowest model rank over aliases", () => {
     const ranked = [
       {
         provider: "llama.cpp",
@@ -45,7 +45,7 @@ describe("resolveModelPattern", () => {
       },
       {
         provider: "llama.cpp",
-        id: "qwen3.8-coder",
+        id: "qwen3.8-coder-20261201",
         name: "Qwen 3.8 Coder",
         rank: 1,
       },
@@ -53,7 +53,7 @@ describe("resolveModelPattern", () => {
     expect(resolveModelPattern("qwen3.8", ranked)).toEqual({
       ok: true,
       provider: "llama.cpp",
-      modelId: "qwen3.8-coder",
+      modelId: "qwen3.8-coder-20261201",
     });
   });
 

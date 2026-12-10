@@ -35,12 +35,14 @@ import {
 } from "@earendil-works/pi-durable/tool-search";
 import type { TSchema } from "typebox";
 import type { ToolPromptContribution } from "./tools.js";
-import type {
-  McpReach,
-  ToolTwin,
-  TwinMcpServer,
-  TwinResult,
-  TwinTool,
+import {
+  comparable,
+  extractToolCandidate,
+  type McpReach,
+  type ToolTwin,
+  type TwinMcpServer,
+  type TwinResult,
+  type TwinTool,
 } from "./twin.js";
 
 export const TWIN_EXTENSION = "pi-agents-twin";
@@ -52,6 +54,10 @@ const NAMESPACE_EXTENSION = `${TWIN_EXTENSION}/`;
 export function isTwinNamespace(name: string): boolean {
   return name.startsWith(NAMESPACE_EXTENSION);
 }
+
+/** Discovery globals that read live agent tools through `api.agent()`. */
+const CODEMODE_DISCOVERY_PATTERNS =
+  /\b(api\s*\(|(searchTools|describeNamespace|describeTool)\b)/;
 
 /**
  * Script globals and MCP resource tools that enumerate or reach any MCP
@@ -67,6 +73,20 @@ const MCP_RESOURCE_TOOLS = new Set([
   "read_mcp_resource",
 ]);
 
+/** Normalized forms of MCP resource tools for case/punctuation-relaxed codemode calls. */
+const MCP_RESOURCE_TOOLS_COMPARABLE = new Set(
+  [...MCP_RESOURCE_TOOLS].map(comparable),
+);
+
+/** Whether a `codemode` call's script invokes a live discovery global. */
+export function usesCodemodeDiscovery(args: unknown): boolean {
+  const code =
+    typeof args === "object" && args !== null && !Array.isArray(args)
+      ? (args as { code?: unknown }).code
+      : undefined;
+  return typeof code === "string" && CODEMODE_DISCOVERY_PATTERNS.test(code);
+}
+
 /**
  * Which MCP servers a tool call may reach, matching Pi's `reachesTools`
  * semantics: `undefined` when the call touches no MCP server.
@@ -81,11 +101,19 @@ export function reachForToolCall(
         ? (args as { code?: unknown }).code
         : undefined;
     if (typeof code !== "string") return undefined;
-    return CODEMODE_ALL_PATTERNS.test(code)
-      ? "all"
-      : (code.match(/\w+(?:\s*\.\s*\w+)*/g) ?? []).map((chain) =>
-          chain.replace(/\s*\.\s*/g, "__"),
-        );
+    if (CODEMODE_ALL_PATTERNS.test(code)) return "all";
+    const chains = (code.match(/\w+(?:\s*\.\s*\w+)*/g) ?? []).map((chain) =>
+      chain.replace(/\s*\.\s*/g, "__"),
+    );
+    for (const chain of chains) {
+      if (
+        MCP_RESOURCE_TOOLS_COMPARABLE.has(
+          comparable(extractToolCandidate(chain)),
+        )
+      )
+        return "all";
+    }
+    return chains;
   }
   if (name === TOOL_SEARCH_TOOL_NAME) return "indirect";
   if (MCP_RESOURCE_TOOLS.has(name)) return "all";
@@ -254,10 +282,14 @@ function summary(text: string | undefined): string {
 function namespacesSection(
   tools: readonly TwinTool[],
   servers: readonly TwinMcpServer[],
+  twin: ToolTwin | undefined,
 ): string[] | undefined {
   const namespaces = new Map<string, string>();
   for (const server of servers)
-    if (server.hasIndirect)
+    if (
+      server.hasIndirect &&
+      !(twin?.isServerSettled(server.namespace) ?? true)
+    )
       namespaces.set(server.namespace, server.description);
   for (const tool of tools) {
     const namespace = tool.info.namespace;
@@ -471,6 +503,7 @@ export class TwinTools {
         server.description,
         server.hasDirect,
         server.hasIndirect,
+        twin?.isServerSettled(server.namespace) ?? true,
       ]),
       prepared.map(({ tool: { info, definition }, contribution }) => {
         const outputSchema = outputSchemaOf(definition);
@@ -551,8 +584,12 @@ export class TwinTools {
           groups.set(namespace.name, { namespace, tools: [registration] });
         }
       }
-    const hasDeferred =
-      deferred || servers.some((server) => server.hasIndirect);
+    const hasPendingIndirect = servers.some(
+      (server) =>
+        server.hasIndirect &&
+        !(twin?.isServerSettled(server.namespace) ?? true),
+    );
+    const hasDeferred = deferred || hasPendingIndirect;
     // Preserve pi-durable's `tool_search` whenever deferred MCP/twin tools
     // exist so agents without codemode can still discover and load them.
     const collidingSearch =
@@ -567,7 +604,7 @@ export class TwinTools {
     const baseTools = collidingSearch
       ? ungrouped.filter((tool) => tool.name !== TOOL_SEARCH_TOOL_NAME)
       : ungrouped;
-    const listing = namespacesSection(tools, servers);
+    const listing = namespacesSection(tools, servers, twin);
     const snapshotGeneration = ++this.installGeneration;
     this.base = defineExtension({
       name: TWIN_EXTENSION,

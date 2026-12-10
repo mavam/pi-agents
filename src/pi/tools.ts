@@ -210,6 +210,7 @@ type Execute<T extends TSchema, O extends TSchema> = (
   ctx: ExtensionContext,
   signal: AbortSignal | undefined,
   onUpdate: AgentToolUpdateCallback<AgentToolDetails> | undefined,
+  toolCallId: string,
 ) => Promise<Returned<Static<O>>>;
 
 interface AgentToolSpec<T extends TSchema, O extends TSchema> {
@@ -253,7 +254,7 @@ function defineAgentTool<T extends TSchema, O extends TSchema>(
     outputSchema: spec.output,
     prepareArguments: (args) =>
       (spec.prepare ?? ((each) => each))(prepareArguments(args)) as Static<T>,
-    async execute(_toolCallId, params, signal, onUpdate, ctx) {
+    async execute(toolCallId, params, signal, onUpdate, ctx) {
       let service: AgentService;
       try {
         service = await host.ensure(ctx);
@@ -267,6 +268,7 @@ function defineAgentTool<T extends TSchema, O extends TSchema>(
           ctx,
           signal,
           onUpdate,
+          toolCallId,
         );
         return {
           ...text(result.content, result.details),
@@ -474,25 +476,28 @@ export function registerAgentTools(pi: ExtensionAPI, host: SessionHost): void {
       parameters: spawnParams,
       prepare: checkSpawnShape,
       output: GraphOutput,
-      async execute(service, params, ctx) {
+      async execute(service, params, ctx, _signal, _onUpdate, toolCallId) {
         const thinking = pi.getThinkingLevel();
         const tools = inherited(pi);
-        const graph = await service.spawnGraph({
-          ...(params.name ? { name: params.name } : {}),
-          ...(params.failFast ? { failFast: true } : {}),
-          // Every agent resolves before any starts.
-          agents: await Promise.all(
-            params.agents.map(async (agent) => ({
-              ...(await resolveSpawn(agent, ctx, {
-                skills: host.skills.get,
-                packages: host.packages.get,
-                thinking,
-                ...tools,
+        const graph = await service.spawnGraph(
+          {
+            ...(params.name ? { name: params.name } : {}),
+            ...(params.failFast ? { failFast: true } : {}),
+            // Every agent resolves before any starts.
+            agents: await Promise.all(
+              params.agents.map(async (agent) => ({
+                ...(await resolveSpawn(agent, ctx, {
+                  skills: host.skills.get,
+                  packages: host.packages.get,
+                  thinking,
+                  ...tools,
+                })),
+                ...(agent.after ? { after: agent.after } : {}),
               })),
-              ...(agent.after ? { after: agent.after } : {}),
-            })),
-          ),
-        });
+            ),
+          },
+          { toolCallId },
+        );
         const started = receipt({
           graphs: [startedGraph(graph, lookupAgent(service))],
         });

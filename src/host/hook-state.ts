@@ -1,10 +1,18 @@
-import type { AgentExtensionValue } from "../hooks.js";
+import type { AgentExtensionState, AgentExtensionValue } from "../hooks.js";
 
 /** Every agent's state lives in one shared document, so keep it small. */
 export const MAX_EXTENSION_STATE_BYTES = 8 * 1024;
 
 /** Longest error detail a hook failure carries into the agent's error. */
 const MAX_DETAIL = 300;
+
+/** Every namespace's state of one agent together must fit. */
+export function checkStateSize(state: AgentExtensionState): void {
+  if (Buffer.byteLength(JSON.stringify(state)) > MAX_EXTENSION_STATE_BYTES)
+    throw new Error(
+      `Agent extension state exceeds ${MAX_EXTENSION_STATE_BYTES / 1024} KiB`,
+    );
+}
 
 /** Strict JSON: serialization must not silently lose or change state. */
 export function copyExtensionValue(value: unknown): AgentExtensionValue {

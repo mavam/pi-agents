@@ -112,4 +112,4 @@ extension tools you share with them:
 - [Agent profiles](docs/profiles.md): reusable settings and instructions.
 - [Configuration](docs/configuration.md): models, requests, and footer counts.
 - [Architecture](docs/architecture.md): recovery, storage, and lifecycle events.
-- [Extension hooks](docs/hooks.md): capture settings, hold calls, and adapt requests.
+- [Extension hooks](docs/hooks.md): capture settings, hold calls, adapt requests, and observe responses and tool calls.

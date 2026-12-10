@@ -1,9 +1,10 @@
 /** Per-harness request identity and optional extension request hooks. */
+import { randomUUID } from "node:crypto";
 import {
   BACKGROUND_CONTEXT,
   type Context,
 } from "@earendil-works/chord/context";
-import type { Models } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Models } from "@earendil-works/pi-ai";
 import {
   AgentDoc,
   type CommitPublication,
@@ -15,14 +16,29 @@ import {
   type HookRegistration,
   hook,
   ProviderDoc,
+  type ToolHookCall,
+  ToolTask,
 } from "@earendil-works/pi-durable";
 import { AgentsDoc, type AgentsState } from "../agents/records.js";
+import type { SpawningOptions } from "../agents/spawning.js";
 import type {
   AgentBeforeRequestContext,
+  AgentExtensionState,
   AgentHooks,
+  AgentRequestContext,
+  AgentToolCall,
+  AgentToolContext,
   ReadonlyAgentExtensionValue,
 } from "../hooks.js";
-import { freezeValue, hookError } from "./hook-state.js";
+import {
+  checkStateSize,
+  copyExtensionValue,
+  freezeValue,
+  hookError,
+} from "./hook-state.js";
+
+/** Where a failing observer is reported; it never fails the agent. */
+export type HookReporter = (error: Error) => void;
 
 /** Await a hook without holding shutdown hostage to an uncooperative listener. */
 async function abortable<T>(
@@ -114,6 +130,132 @@ export function beforeRequestHooks(
   });
 }
 
+/**
+ * Each extension's agent-spawn callback over the spawner's state, as one
+ * function the spawning tool calls before it commits; undefined without
+ * any. A throw fails the spawn.
+ */
+export function inheritAgentState(
+  sessionId: string,
+  hooks: readonly AgentHooks[],
+): SpawningOptions["inheritExtensionState"] {
+  if (!hooks.some((hook) => hook.onAgentSpawn)) return undefined;
+  return ({ agent, toolCallId, state }) => {
+    const inherited = state ?? {};
+    const next: AgentExtensionState = structuredClone(inherited);
+    const parent = Object.freeze({
+      sessionId,
+      agent: Object.freeze({ id: agent.id, name: agent.name }),
+      toolCallId,
+    });
+    for (const hook of hooks) {
+      if (!hook.onAgentSpawn) continue;
+      try {
+        const value = hook.onAgentSpawn(
+          Object.freeze({
+            parent,
+            state: Object.hasOwn(inherited, hook.namespace)
+              ? freezeValue(structuredClone(inherited[hook.namespace]))
+              : undefined,
+          }),
+        );
+        if (value !== undefined)
+          next[hook.namespace] = copyExtensionValue(value);
+      } catch (error) {
+        throw hookError(hook.namespace, "onAgentSpawn", error);
+      }
+    }
+    if (Object.keys(next).length === 0) return undefined;
+    checkStateSize(next);
+    return next;
+  };
+}
+
+/** A call as the tool hooks show it: detached, frozen JSON. */
+function toolCallOf(call: ToolHookCall): AgentToolCall {
+  return freezeValue({
+    id: call.id,
+    name: call.name,
+    arguments: structuredClone(call.arguments ?? {}),
+    ...(call.parent ? { parentId: call.parent.callId } : {}),
+  });
+}
+
+/**
+ * Each extension's tool observers as one pi-durable tool hook. They see the
+ * calls of agents only, never block or change one, and a failure is
+ * reported instead of failing the call.
+ */
+export function toolHooks(
+  sessionId: string,
+  hooks: readonly AgentHooks[],
+  report: HookReporter,
+): HookRegistration[] {
+  const observers = hooks.filter(
+    (hook) => hook.onAgentToolStart || hook.onAgentToolEnd,
+  );
+  if (observers.length === 0) return [];
+  const observe = async (
+    name: "onAgentToolStart" | "onAgentToolEnd",
+    api: HookApi,
+    context: Context,
+    run: (hook: AgentHooks, ctx: AgentToolContext) => unknown,
+  ): Promise<undefined> => {
+    const id = String(api.conversationId);
+    const agent = (await api.snapshot(AgentsDoc, context))?.agents[id];
+    if (!agent) return undefined;
+    const all = agent.extensionState ?? {};
+    const signal = context.abortSignal;
+    const identity = Object.freeze({ id, name: agent.name });
+    for (const hook of observers) {
+      if (!hook[name]) continue;
+      try {
+        await abortable(
+          Promise.resolve(
+            run(
+              hook,
+              Object.freeze({
+                sessionId,
+                agent: identity,
+                state: Object.hasOwn(all, hook.namespace)
+                  ? freezeValue(structuredClone(all[hook.namespace]))
+                  : undefined,
+                ...(signal ? { signal } : {}),
+              }),
+            ),
+          ),
+          signal,
+        );
+      } catch (error) {
+        if (signal?.aborted) return undefined;
+        report(hookError(hook.namespace, name, error));
+      }
+    }
+    return undefined;
+  };
+  return [
+    hook(ToolTask, {
+      beforeTool: (call, api, context) =>
+        observe("onAgentToolStart", api, context, (hook, ctx) =>
+          hook.onAgentToolStart?.(ctx, toolCallOf(call)),
+        ),
+      afterTool: (call, result, api, context) =>
+        observe("onAgentToolEnd", api, context, (hook, ctx) =>
+          hook.onAgentToolEnd?.(
+            ctx,
+            toolCallOf(call),
+            freezeValue({
+              isError: result.isError === true,
+              ...(result.output
+                ? { output: structuredClone(result.output) }
+                : {}),
+            }),
+          ),
+        ),
+    }),
+  ];
+}
+
 export class AgentRequestHooks {
   readonly models: Models;
   private agents: AgentsState["agents"] = {};
@@ -124,6 +266,7 @@ export class AgentRequestHooks {
     models: Models,
     private readonly sessionId: string,
     private readonly hooks: readonly AgentHooks[],
+    private readonly report: HookReporter = () => {},
   ) {
     const streamSimple: Models["streamSimple"] = (model, context, options) => {
       const id = options?.sessionId && this.identities.get(options.sessionId);
@@ -133,9 +276,25 @@ export class AgentRequestHooks {
         structuredClone(agent.extensionState ?? {}),
       ) as Record<string, ReadonlyAgentExtensionValue>;
       const identity = Object.freeze({ id, name: agent.name });
+      const requestId = randomUUID();
       const previous = options?.onPayload;
       const signal = options?.signal;
-      return models.streamSimple(model, context, {
+      const contextOf = (
+        namespace: string,
+        dispatched: { provider: string; api: string; id: string },
+      ): AgentRequestContext => ({
+        sessionId: this.sessionId,
+        agent: identity,
+        requestId,
+        model: Object.freeze({
+          provider: dispatched.provider,
+          api: dispatched.api,
+          id: dispatched.id,
+        }),
+        state: Object.hasOwn(state, namespace) ? state[namespace] : undefined,
+        signal,
+      });
+      const stream = models.streamSimple(model, context, {
         ...options,
         onPayload: async (payload, actualModel) => {
           signal?.throwIfAborted();
@@ -153,19 +312,7 @@ export class AgentRequestHooks {
               const replacement = await abortable(
                 Promise.resolve(
                   hook.onAgentRequest(
-                    {
-                      sessionId: this.sessionId,
-                      agent: identity,
-                      model: Object.freeze({
-                        provider: actualModel.provider,
-                        api: actualModel.api,
-                        id: actualModel.id,
-                      }),
-                      state: Object.hasOwn(state, hook.namespace)
-                        ? state[hook.namespace]
-                        : undefined,
-                      signal,
-                    },
+                    contextOf(hook.namespace, actualModel),
                     payload,
                   ),
                 ),
@@ -181,6 +328,12 @@ export class AgentRequestHooks {
           return payload;
         },
       });
+      if (this.hooks.some((hook) => hook.onAgentResponse))
+        void stream.result().then(
+          (message) => this.respond(message, contextOf),
+          () => {},
+        );
+      return stream;
     };
     const completeSimple: Models["completeSimple"] = (
       model,
@@ -195,6 +348,30 @@ export class AgentRequestHooks {
         return typeof value === "function" ? value.bind(target) : value;
       },
     });
+  }
+
+  /** Each observer in turn, with the model that actually answered. */
+  private async respond(
+    message: AssistantMessage,
+    contextOf: (
+      namespace: string,
+      model: { provider: string; api: string; id: string },
+    ) => AgentRequestContext,
+  ): Promise<void> {
+    const detached = freezeValue(structuredClone(message));
+    const model = {
+      provider: message.provider,
+      api: message.api,
+      id: message.model,
+    };
+    for (const hook of this.hooks) {
+      if (!hook.onAgentResponse) continue;
+      try {
+        await hook.onAgentResponse(contextOf(hook.namespace, model), detached);
+      } catch (error) {
+        this.report(hookError(hook.namespace, "onAgentResponse", error));
+      }
+    }
   }
 
   /** Must finish before service initialization can submit stored outbox work. */

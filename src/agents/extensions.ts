@@ -36,7 +36,7 @@ import {
 } from "./messaging.js";
 import { AgentsDoc } from "./records.js";
 import { SPAWNING_LIMITS, type SpawningLimits } from "./spawn-support.js";
-import { spawningTools } from "./spawning.js";
+import { type SpawningOptions, spawningTools } from "./spawning.js";
 import type { HelperResolver } from "./types.js";
 
 export interface AgentExtensions {
@@ -74,6 +74,8 @@ export interface AgentExtensionOptions {
   maxWorkingAgents?: number;
   /** Co-loaded extensions' hooks on every agent's requests. */
   hooks?: readonly HookRegistration[];
+  /** Co-loaded extensions' state for agents that agents spawn. */
+  inheritExtensionState?: SpawningOptions["inheritExtensionState"];
 }
 
 export function createAgentExtensions(
@@ -112,6 +114,9 @@ export function createAgentExtensions(
     limits,
     hub,
     ...pause,
+    ...(options.inheritExtensionState
+      ? { inheritExtensionState: options.inheritExtensionState }
+      : {}),
     // What a new agent selects besides its own tools.
     selection: (spawn) => ({
       extensions: [

@@ -27,6 +27,7 @@ describe("agent hook discovery and capture", () => {
           expect(Object.isFrozen(branch.at(-1))).toBe(true);
           expect(ctx.parent.branch).toBe(branch); // Shared, detached once.
           expect(branch.at(-1)?.type).toBe("custom");
+          expect(ctx.parent.toolCallId).toBe("call-1");
           return source;
         },
       });
@@ -37,9 +38,11 @@ describe("agent hook discovery and capture", () => {
     expect(hooks.map((hook) => hook.namespace)).toEqual(["a", "z"]);
     const manager = SessionManager.inMemory();
     manager.appendCustomEntry("settings", { enabled: true });
-    const state = captureAgentState(hooks, {
-      sessionManager: manager,
-    } as ExtensionContext);
+    const state = captureAgentState(
+      hooks,
+      { sessionManager: manager } as ExtensionContext,
+      "call-1",
+    );
     source.settings.enabled = false;
     expect(state).toEqual({ a: { version: 1, settings: { enabled: true } } });
     expect(

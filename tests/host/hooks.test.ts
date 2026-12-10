@@ -12,6 +12,9 @@ import type {
   AgentBeforeRequestContext,
   AgentHooks,
   AgentRequestContext,
+  AgentSpawnContext,
+  AgentToolCall,
+  AgentToolResult,
 } from "../../src/hooks.js";
 import { AgentRequestHooks } from "../../src/host/hooks.js";
 import {
@@ -153,6 +156,92 @@ describe("agent lifecycle hooks", () => {
     expect(captures).toBe(2);
     expect(seen.at(-1)?.state).toEqual({ setting: "first" });
     expect(seen.at(-1)?.sessionId).toBe("test-parent");
+  });
+
+  test("observers see spawns, tool calls, and responses; their failures are only reported", async () => {
+    const { models } = provider();
+    const origins: unknown[] = [];
+    const spawns: AgentSpawnContext[] = [];
+    const requests: AgentRequestContext[] = [];
+    const responses: { ctx: AgentRequestContext; stopReason: string }[] = [];
+    const starts: { agent: string; call: AgentToolCall }[] = [];
+    const ends: { call: AgentToolCall; result: AgentToolResult }[] = [];
+    const reports: string[] = [];
+    const service = await open({
+      models,
+      captureExtensionState: (origin) => {
+        origins.push(origin);
+        return { trace: { parent: "root" } };
+      },
+      onHookReport: (error) => reports.push(error.message),
+      hooks: [
+        {
+          namespace: "broken",
+          onAgentToolStart: () => {
+            throw new Error("observer failed");
+          },
+        },
+        {
+          namespace: "trace",
+          onAgentSpawn: (ctx) => {
+            spawns.push(ctx);
+            return { parent: ctx.parent.toolCallId };
+          },
+          onAgentRequest: (ctx) => {
+            requests.push(ctx);
+            return undefined;
+          },
+          onAgentResponse: (ctx, message) => {
+            responses.push({ ctx, stopReason: message.stopReason });
+          },
+          onAgentToolStart: (ctx, call) => {
+            starts.push({ agent: ctx.agent.name, call });
+          },
+          onAgentToolEnd: (_ctx, call, result) => {
+            ends.push({ call, result });
+          },
+        },
+      ],
+    });
+    const lead = await service
+      .spawnGraph(
+        { agents: [{ ...spawn("lead", "delegate"), spawn: true }] },
+        { toolCallId: "parent-call" },
+      )
+      .then((graph) => graph.nodes[0]?.agentId ?? "");
+    await service.wait([lead]);
+    await until(() =>
+      responses.some((each) => each.ctx.agent.name === "lead.helper"),
+    );
+    expect(origins).toEqual([{ toolCallId: "parent-call" }]);
+
+    const call = starts.find((each) => each.call.name === "agent_spawn");
+    expect(call?.agent).toBe("lead");
+    expect(ends.find((each) => each.call.id === call?.call.id)?.result).toEqual(
+      expect.objectContaining({ isError: false }),
+    );
+    expect(spawns).toHaveLength(1);
+    expect(spawns[0]).toMatchObject({
+      parent: {
+        sessionId: "test-parent",
+        agent: { id: lead, name: "lead" },
+        toolCallId: call?.call.id,
+      },
+      state: { parent: "root" },
+    });
+    const helper = requests.find((ctx) => ctx.agent.name === "lead.helper");
+    expect(helper?.state).toEqual({ parent: call?.call.id });
+
+    const ids = new Set(requests.map((ctx) => ctx.requestId));
+    expect(ids.size).toBe(requests.length);
+    expect(responses.length).toBeGreaterThan(0);
+    for (const { ctx, stopReason } of responses) {
+      expect(ids.has(ctx.requestId)).toBe(true);
+      expect(["stop", "toolUse"]).toContain(stopReason);
+    }
+    expect(reports).toContain(
+      "Agent extension broken: onAgentToolStart failed: observer failed",
+    );
   });
 
   test("before-request hooks hold model calls; stopping ends a hold", async () => {

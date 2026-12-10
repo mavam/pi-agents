@@ -35,9 +35,17 @@ import {
   type SpawnSpec,
 } from "./types.js";
 
+/** What started a spawn from Pi. */
+export interface SpawnOrigin {
+  /** The parent's `agent_spawn` call, when the model spawned. */
+  toolCallId?: string;
+}
+
 export interface CreationDeps {
   /** Once per spawn, before its commit; a graph's nodes share the result. */
-  captureExtensionState?: () => AgentExtensionState | undefined;
+  captureExtensionState?: (
+    origin: SpawnOrigin,
+  ) => AgentExtensionState | undefined;
   harness: Harness;
   anchor: Conversation;
   extensions: AgentExtensions;
@@ -69,6 +77,7 @@ function prepare(
 export async function createGraph(
   deps: CreationDeps,
   spec: GraphSpec,
+  origin: SpawnOrigin = {},
 ): Promise<{ id: string; agents: string[] }> {
   const count = spec.agents.length;
   if (count < GRAPH_SIZE.min || count > GRAPH_SIZE.max)
@@ -115,7 +124,7 @@ export async function createGraph(
     nodes.map((node) => ({ name: node.name, after: node.spec.after })),
   );
   // Callbacks finish before any node exists. A failure creates nothing.
-  const extensionState = deps.captureExtensionState?.();
+  const extensionState = deps.captureExtensionState?.(origin);
   const policy: GraphPolicy = spec.failFast ? "failFast" : "allSettled";
   const createdAt = Date.now();
   return deps.anchor.commit(async (tx) => {

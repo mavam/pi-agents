@@ -40,7 +40,11 @@ import {
   createHarnessSettings,
   harnessIdentity,
 } from "../host/harness-setup.js";
-import { beforeRequestHooks } from "../host/hooks.js";
+import {
+  beforeRequestHooks,
+  inheritAgentState,
+  toolHooks,
+} from "../host/hooks.js";
 import { acquireLock, type StorageLock } from "../host/lock.js";
 import { resolveModels } from "../host/models.js";
 import { pruneSessions, readRetention } from "../host/retention.js";
@@ -269,7 +273,11 @@ export class SessionHost {
       const models = await resolveModels(modelRegistry);
       const extensions = createAgentExtensions({
         ...(limit === undefined ? {} : { maxWorkingAgents: limit }),
-        hooks: beforeRequestHooks(sessionId, this.hooks),
+        hooks: [
+          ...beforeRequestHooks(sessionId, this.hooks),
+          ...toolHooks(sessionId, this.hooks, (error) => this.report(error)),
+        ],
+        inheritExtensionState: inheritAgentState(sessionId, this.hooks),
         prompt: { trusted: () => this.trusted, skills: this.skills.get },
         resolveHelper: (request, defaults) => {
           const current = this.ctx;
@@ -287,7 +295,11 @@ export class SessionHost {
         cwd,
         extensions,
         settings: createHarnessSettings(settingsManager),
-        lifecycle: { sessionId, hooks: this.hooks },
+        lifecycle: {
+          sessionId,
+          hooks: this.hooks,
+          report: (error) => this.report(error),
+        },
         onReport,
         twin: {
           extensions: twinExtensions.value,
@@ -302,7 +314,7 @@ export class SessionHost {
         anchor: harness.anchor,
         extensions,
         parent: this.parent,
-        captureExtensionState: () => {
+        captureExtensionState: (origin) => {
           const current = this.ctx;
           if (
             this.epoch !== epoch ||
@@ -310,7 +322,7 @@ export class SessionHost {
             current.sessionManager.getSessionId() !== sessionId
           )
             throw new AgentError("The spawning session has ended");
-          return captureAgentState(this.hooks, current);
+          return captureAgentState(this.hooks, current, origin.toolCallId);
         },
         onReport: (error) => this.report(error),
       });

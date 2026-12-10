@@ -18,7 +18,11 @@ import {
   type TaskId,
 } from "@earendil-works/pi-durable";
 import { CONTEXT, contextFor, conversationId, taskId } from "./context.js";
-import { type CreationDeps, createGraph } from "./creation.js";
+import {
+  type CreationDeps,
+  createGraph,
+  type SpawnOrigin,
+} from "./creation.js";
 import { Delivery } from "./delivery.js";
 import { type AgentExtensions, syncTwinSelections } from "./extensions.js";
 import { describeReport, type HarnessReport } from "./failures.js";
@@ -532,8 +536,8 @@ export class AgentService {
    * each agent's conversation owned by its node; the nodes then send the
    * tasks.
    */
-  async spawnGraph(spec: GraphSpec): Promise<GraphInfo> {
-    const created = await createGraph(this.creation, spec);
+  async spawnGraph(spec: GraphSpec, origin?: SpawnOrigin): Promise<GraphInfo> {
+    const created = await createGraph(this.creation, spec, origin);
     await this.refresh(created.agents);
     return this.requireGraph(created.id);
   }

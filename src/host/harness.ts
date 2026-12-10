@@ -39,7 +39,7 @@ import type { HarnessReport } from "../agents/failures.js";
 import { GraphTask, NodeTask } from "../agents/graphs.js";
 import type { AgentHooks } from "../hooks.js";
 import { ExecutionEnvs } from "./harness-setup.js";
-import { AgentRequestHooks } from "./hooks.js";
+import { AgentRequestHooks, type HookReporter } from "./hooks.js";
 import { ToolTwin, twinWanted } from "./twin.js";
 import { reachForToolCall, type TwinTools } from "./twin-tools.js";
 
@@ -55,7 +55,12 @@ export interface AgentHarnessOptions {
   cwd: string;
   extensions: AgentExtensions;
   settings?: HarnessSettings;
-  lifecycle?: { sessionId: string; hooks: readonly AgentHooks[] };
+  lifecycle?: {
+    sessionId: string;
+    hooks: readonly AgentHooks[];
+    /** Where failing response observers are reported. */
+    report?: HookReporter;
+  };
   onReport?: (report: HarnessReport) => void;
   /** Open a tool twin in `cwd` with Pi's MCP and these packages'
    * extensions, whose tools agents get. */
@@ -303,11 +308,14 @@ export async function openAgentHarness(
   const registry = createRegistry();
   installAgentExtensions(registry, options.extensions);
   const envs = new ExecutionEnvs(options.cwd);
-  const requests = options.lifecycle?.hooks.some((hook) => hook.onAgentRequest)
+  const requests = options.lifecycle?.hooks.some(
+    (hook) => hook.onAgentRequest || hook.onAgentResponse,
+  )
     ? new AgentRequestHooks(
         options.models,
         options.lifecycle.sessionId,
         options.lifecycle.hooks,
+        options.lifecycle.report,
       )
     : undefined;
   let harness: Harness | undefined;

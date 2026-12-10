@@ -38,7 +38,11 @@ import {
   type AgentHarnessOptions,
   openAgentHarness,
 } from "../../src/host/harness.js";
-import { beforeRequestHooks } from "../../src/host/hooks.js";
+import {
+  beforeRequestHooks,
+  inheritAgentState,
+  toolHooks,
+} from "../../src/host/hooks.js";
 
 export const MODEL = { provider: "faux", modelId: "faux-1" };
 
@@ -240,6 +244,8 @@ export interface HostOptions {
   settings?: AgentHarnessOptions["settings"];
   hooks?: readonly AgentHooks[];
   captureExtensionState?: AgentServiceOptions["captureExtensionState"];
+  /** Where failing observer hooks are reported. */
+  onHookReport?: (error: Error) => void;
   storage?: Storage;
   models?: ReturnType<typeof createFaux>["models"];
   /** The parent; a `TestParent` by default. */
@@ -283,8 +289,17 @@ export function testExtensions(options: HostOptions = {}): AgentExtensions {
     resolveHelper: inheritHelper,
     hooks: [
       ...beforeRequestHooks("test-parent", options.hooks ?? []),
+      ...toolHooks(
+        "test-parent",
+        options.hooks ?? [],
+        options.onHookReport ?? (() => {}),
+      ),
       ...(options.taskHooks ?? []),
     ],
+    inheritExtensionState: inheritAgentState(
+      "test-parent",
+      options.hooks ?? [],
+    ),
     ...(options.spawningLimits
       ? { spawningLimits: options.spawningLimits }
       : {}),
@@ -306,7 +321,11 @@ export async function openService(
     identity: { attribution: null },
     cwd: options.cwd ?? process.cwd(),
     extensions,
-    lifecycle: { sessionId: "test-parent", hooks: options.hooks ?? [] },
+    lifecycle: {
+      sessionId: "test-parent",
+      hooks: options.hooks ?? [],
+      ...(options.onHookReport ? { report: options.onHookReport } : {}),
+    },
     settings: options.settings,
     ...(options.twin || options.twinExtensions
       ? {

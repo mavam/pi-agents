@@ -77,9 +77,10 @@ Pi session's `agent_start` and `agent_settled` lifecycle.
 
 ### Creation and request hooks
 
-To capture settings, hold model calls, or transform requests, use
-[agent extension hooks](./hooks.md). Unlike the notification events below,
-these callbacks can change agent behavior; they don't give agents tools.
+To capture settings, hold model calls, transform requests, or observe
+responses and tool calls, use [agent extension hooks](./hooks.md). Unlike
+the notification events below, some of these callbacks can change agent
+behavior; they don't give agents tools.
 
 ### State snapshots
 

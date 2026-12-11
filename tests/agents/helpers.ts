@@ -38,7 +38,11 @@ import {
   type AgentHarnessOptions,
   openAgentHarness,
 } from "../../src/host/harness.js";
-import { beforeRequestHooks } from "../../src/host/hooks.js";
+import {
+  beforeRequestHooks,
+  inheritAgentState,
+  toolHooks,
+} from "../../src/host/hooks.js";
 
 export const MODEL = { provider: "faux", modelId: "faux-1" };
 
@@ -240,6 +244,8 @@ export interface HostOptions {
   settings?: AgentHarnessOptions["settings"];
   hooks?: readonly AgentHooks[];
   captureExtensionState?: AgentServiceOptions["captureExtensionState"];
+  /** Where failing observer hooks are reported. */
+  onHookReport?: (error: Error) => void;
   storage?: Storage;
   models?: ReturnType<typeof createFaux>["models"];
   /** The parent; a `TestParent` by default. */
@@ -270,11 +276,15 @@ export interface TestHost {
   harness: AgentHarness;
   extensions: AgentExtensions;
   parent: Parent;
+  lifecycle: AbortController;
 }
 
 const hosts = new Map<AgentService, TestHost>();
 
-export function testExtensions(options: HostOptions = {}): AgentExtensions {
+export function testExtensions(
+  options: HostOptions = {},
+  hostSignal?: AbortSignal,
+): AgentExtensions {
   return createAgentExtensions({
     prompt: {
       trusted: () => options.trusted ?? false,
@@ -283,8 +293,19 @@ export function testExtensions(options: HostOptions = {}): AgentExtensions {
     resolveHelper: inheritHelper,
     hooks: [
       ...beforeRequestHooks("test-parent", options.hooks ?? []),
+      ...toolHooks(
+        "test-parent",
+        options.hooks ?? [],
+        options.onHookReport ?? (() => {}),
+        hostSignal,
+      ),
       ...(options.taskHooks ?? []),
     ],
+    inheritExtensionState: inheritAgentState(
+      "test-parent",
+      options.hooks ?? [],
+      hostSignal,
+    ),
     ...(options.spawningLimits
       ? { spawningLimits: options.spawningLimits }
       : {}),
@@ -299,14 +320,20 @@ export function testExtensions(options: HostOptions = {}): AgentExtensions {
 export async function openService(
   options: HostOptions = {},
 ): Promise<AgentService> {
-  const extensions = testExtensions(options);
+  const lifecycle = new AbortController();
+  const extensions = testExtensions(options, lifecycle.signal);
   const harness = await openAgentHarness({
     storage: options.storage ?? new MemoryStorage(),
     models: options.models ?? createFaux().models,
     identity: { attribution: null },
     cwd: options.cwd ?? process.cwd(),
     extensions,
-    lifecycle: { sessionId: "test-parent", hooks: options.hooks ?? [] },
+    lifecycle: {
+      sessionId: "test-parent",
+      hooks: options.hooks ?? [],
+      ...(options.onHookReport ? { report: options.onHookReport } : {}),
+      signal: lifecycle.signal,
+    },
     settings: options.settings,
     ...(options.twin || options.twinExtensions
       ? {
@@ -332,9 +359,10 @@ export async function openService(
       captureExtensionState: options.captureExtensionState,
     });
     harness.harness.resume();
-    hosts.set(service, { service, harness, extensions, parent });
+    hosts.set(service, { service, harness, extensions, parent, lifecycle });
     return service;
   } catch (error) {
+    lifecycle.abort();
     await harness.close();
     throw error;
   }
@@ -358,6 +386,7 @@ export function parentOf(service: AgentService): TestParent {
 export async function closeService(service: AgentService): Promise<void> {
   const host = hosts.get(service);
   hosts.delete(service);
+  host?.lifecycle.abort();
   await service.close();
   await host?.harness.close();
 }

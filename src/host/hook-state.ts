@@ -1,10 +1,18 @@
-import type { AgentExtensionValue } from "../hooks.js";
+import type { AgentExtensionState, AgentExtensionValue } from "../hooks.js";
 
 /** Every agent's state lives in one shared document, so keep it small. */
 export const MAX_EXTENSION_STATE_BYTES = 8 * 1024;
 
 /** Longest error detail a hook failure carries into the agent's error. */
 const MAX_DETAIL = 300;
+
+/** Every namespace's state of one agent together must fit. */
+export function checkStateSize(state: AgentExtensionState): void {
+  if (Buffer.byteLength(JSON.stringify(state)) > MAX_EXTENSION_STATE_BYTES)
+    throw new Error(
+      `Agent extension state exceeds ${MAX_EXTENSION_STATE_BYTES / 1024} KiB`,
+    );
+}
 
 /** Strict JSON: serialization must not silently lose or change state. */
 export function copyExtensionValue(value: unknown): AgentExtensionValue {
@@ -16,6 +24,7 @@ export function copyExtensionValue(value: unknown): AgentExtensionValue {
     if (typeof item === "number" && Number.isFinite(item)) return item;
     if (typeof item !== "object" || item === null || ancestors.has(item))
       throw new Error("Extension state must be acyclic JSON");
+    if (item instanceof Promise) item.catch(() => {});
     if (
       !Array.isArray(item) &&
       Object.getPrototypeOf(item) !== Object.prototype &&
@@ -61,12 +70,14 @@ export function hookError(
   hook: string,
   cause: unknown,
 ): Error {
-  const raw =
-    cause instanceof Error
-      ? cause.message
-      : typeof cause === "string"
-        ? cause
-        : "";
+  let raw = "";
+  try {
+    if (cause instanceof Error)
+      raw = typeof cause.message === "string" ? cause.message : "";
+    else if (typeof cause === "string") raw = cause;
+  } catch {
+    raw = "";
+  }
   const detail = raw.replace(/\s+/g, " ").trim();
   const suffix = !detail
     ? ""

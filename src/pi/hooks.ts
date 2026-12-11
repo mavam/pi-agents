@@ -11,13 +11,23 @@ import {
   type AgentHooksDiscovery,
 } from "../hooks.js";
 import {
+  checkStateSize,
   copyExtensionValue,
   freezeValue,
   hookError,
-  MAX_EXTENSION_STATE_BYTES,
 } from "../host/hook-state.js";
 
 const NAMESPACE = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$/;
+
+const CALLBACKS = [
+  "onAgentCreate",
+  "onAgentSpawn",
+  "onAgentRequest",
+  "beforeAgentRequest",
+  "onAgentResponse",
+  "onAgentToolStart",
+  "onAgentToolEnd",
+] as const satisfies readonly Exclude<keyof AgentHooks, "namespace">[];
 
 export interface AgentHookDiscovery {
   /** Valid registrations, in lexicographic namespace order. */
@@ -62,29 +72,31 @@ export function discoverAgentHooks(
   }
   const valid: AgentHooks[] = [];
   for (const value of collected) {
-    const candidate = (
-      typeof value === "object" && value !== null ? value : {}
-    ) as Partial<AgentHooks>;
-    const { namespace, onAgentCreate, onAgentRequest, beforeAgentRequest } =
-      candidate;
+    let namespace: unknown;
+    let callbacks: Record<string, unknown>;
+    try {
+      const candidate = (
+        typeof value === "object" && value !== null ? value : {}
+      ) as Partial<AgentHooks>;
+      namespace = candidate.namespace;
+      callbacks = Object.fromEntries(
+        CALLBACKS.map((name) => [name, candidate[name]]),
+      );
+    } catch {
+      problems.push(`invalid registration ${label(namespace)}`);
+      continue;
+    }
     if (
       typeof namespace !== "string" ||
       !NAMESPACE.test(namespace) ||
-      [onAgentCreate, onAgentRequest, beforeAgentRequest].some(
+      Object.values(callbacks).some(
         (callback) => callback !== undefined && typeof callback !== "function",
       )
     ) {
       problems.push(`invalid registration ${label(namespace)}`);
       continue;
     }
-    valid.push(
-      Object.freeze({
-        namespace,
-        onAgentCreate,
-        onAgentRequest,
-        beforeAgentRequest,
-      }),
-    );
+    valid.push(Object.freeze({ namespace, ...callbacks }) as AgentHooks);
   }
   const counts = new Map<string, number>();
   for (const hook of valid)
@@ -108,6 +120,7 @@ export function discoverAgentHooks(
 export function captureAgentState(
   hooks: readonly AgentHooks[],
   ctx: ExtensionContext,
+  toolCallId?: string,
 ): AgentExtensionState | undefined {
   if (!hooks.some((hook) => hook.onAgentCreate)) return undefined;
   const entries = ctx.sessionManager.getBranch();
@@ -119,6 +132,7 @@ export function captureAgentState(
         branch ??= freezeValue(structuredClone(entries));
         return branch;
       },
+      ...(toolCallId === undefined ? {} : { toolCallId }),
     }),
   });
   const captured = hooks.flatMap((hook) => {
@@ -134,9 +148,6 @@ export function captureAgentState(
   });
   if (captured.length === 0) return undefined;
   const state = Object.fromEntries(captured);
-  if (Buffer.byteLength(JSON.stringify(state)) > MAX_EXTENSION_STATE_BYTES)
-    throw new Error(
-      `Agent extension state exceeds ${MAX_EXTENSION_STATE_BYTES / 1024} KiB`,
-    );
+  checkStateSize(state);
   return state;
 }

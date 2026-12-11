@@ -79,14 +79,20 @@ See the [usage glossary](./usage.md#glossary) for user-facing terms and
 
 Agents run outside Pi's extension runner, so Pi's provider events don't
 reach them. [Agent hooks](./hooks.md) let extensions capture settings, hold
-model calls, and transform requests without making those extensions runtime
-dependencies.
+model calls, transform requests, and observe responses and tool calls
+without making those extensions runtime dependencies.
 
 Creation captures a snapshot rather than a live link to the parent. This
 keeps an agent's settings consistent across retries and recovery; changing
 the parent affects future agents only. Agents that agents spawn inherit
-their spawner's snapshot. Request transformations use the actual dispatched
-model, so a child's provider needn't match the parent's.
+their spawner's snapshot, which each extension may replace for its own
+namespace. Request transformations use the actual dispatched model, so a
+child's provider needn't match the parent's.
+
+Observers are best-effort callbacks on pi-durable's request and tool-task
+boundaries rather than a mirror of Pi's events, and they report failures
+instead of failing agents or blocking cancellation: tracing an agent must
+never change what it does.
 
 The core stores opaque, namespaced state and awaits callbacks. Decisions
 about budgets, pricing, or approvals stay with the extension that owns

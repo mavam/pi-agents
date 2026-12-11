@@ -41,6 +41,7 @@ import {
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { type Static, Type } from "typebox";
+import type { AgentExtensionState } from "../hooks.js";
 import { StringEnum } from "../schema.js";
 import { GraphTask, GroupEnded, groupKey, NodeTask } from "./graphs.js";
 import type { MessagingHub } from "./hub.js";
@@ -109,6 +110,12 @@ export interface SpawningOptions {
    * working agents lets its agents work meanwhile. */
   pause?: (agentId: string) => () => void;
   hub: MessagingHub;
+  /** Extensions' state for agents a spawn creates, from the spawner's. */
+  inheritExtensionState?: (spawn: {
+    agent: { id: string; name: string };
+    toolCallId: string;
+    state: AgentExtensionState | undefined;
+  }) => AgentExtensionState | undefined;
 }
 
 const agentFields = Type.Object({
@@ -246,6 +253,7 @@ async function start(
   owner: { id: string; record: AgentRecord; depth: number },
   planned: { helpers: Planned[]; inputs: number[][] },
   options: SpawningOptions,
+  extensionState: AgentExtensionState | undefined,
 ): Promise<{ graph: string } | { error: string }> {
   const { limits } = options;
   return api.commit(async (tx) => {
@@ -337,8 +345,8 @@ async function start(
         createdAt,
         closed: false,
         ambientSkills: helper.spec.ambientSkills ?? true,
-        ...(owner.record.extensionState
-          ? { extensionState: structuredClone(owner.record.extensionState) }
+        ...(extensionState
+          ? { extensionState: structuredClone(extensionState) }
           : {}),
         nextRequest: 1,
         requests: {},
@@ -490,6 +498,19 @@ async function spawnExecute(
     } catch (error) {
       return textResult(errorText(error), true);
     }
+    // Callbacks finish before the commit; a failure starts nothing.
+    context.abortSignal?.throwIfAborted();
+    let extensionState = allowed.record.extensionState;
+    if (options.inheritExtensionState)
+      try {
+        extensionState = options.inheritExtensionState({
+          agent: { id, name: allowed.record.name },
+          toolCallId: api.callId,
+          state: extensionState,
+        });
+      } catch (error) {
+        return textResult(errorText(error), true);
+      }
     const started = await start(
       api,
       context,
@@ -497,6 +518,7 @@ async function spawnExecute(
       { id, ...allowed },
       planned,
       options,
+      extensionState,
     );
     if ("error" in started) return textResult(started.error, true);
     graphId = started.graph;

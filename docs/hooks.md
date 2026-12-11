@@ -1,8 +1,8 @@
 # Agent extension hooks
 
 Co-loaded Pi extensions can capture state when agents are created, hold
-model calls, and modify requests. Policy and user controls stay in your
-extension; registration is optional.
+model calls, modify requests, and observe responses and tool calls. Policy
+and user controls stay in your extension; registration is optional.
 
 ## Register hooks
 
@@ -60,6 +60,8 @@ It receives:
 - `ctx.parent.branch`: a detached, frozen snapshot of its active branch at
   creation, including custom entries. Use this rather than cached
   `session_start` state to recover branch-local settings.
+- `ctx.parent.toolCallId`: the parent's `agent_spawn` call, when the model
+  spawned; absent for spawns from commands or the API.
 
 The context describes the parent, not the new agent: its model and provider
 are known only per request, possibly after routing.
@@ -83,9 +85,27 @@ creation without creating a partial group.
 - Agents in a group share the snapshot captured at creation, even if they
   start later.
 - Agents spawned by another agent copy their spawner's entire state map
-  without invoking creation callbacks.
+  without invoking creation callbacks; `onAgentSpawn` can replace your
+  namespace's copy.
 - Follow-ups, retries, compaction, stop/reopen, and session recovery retain
   the stored state. Parent changes affect future top-level spawns only.
+
+## Spawn from agents
+
+`onAgentSpawn(ctx)` runs synchronously once per `agent_spawn` call an agent
+makes, before the new agents exist. Return a replacement for your namespace's
+inherited state, or `undefined` to keep it. It receives:
+
+| Field | Meaning |
+| --- | --- |
+| `parent.sessionId` | Owning Pi session |
+| `parent.agent.id`, `parent.agent.name` | The agent that spawns |
+| `parent.toolCallId` | Its `agent_spawn` call, as tool observers see it |
+| `state` | The spawner's state under your namespace, or `undefined` |
+
+The same rules as for `onAgentCreate` apply: state must be JSON within the
+size limit, a throw fails the spawn with nothing created, and a spawn that
+resumes after a restart can call it again.
 
 ## Transform requests
 
@@ -100,6 +120,7 @@ The context contains:
 | --- | --- |
 | `sessionId` | Owning Pi session |
 | `agent.id`, `agent.name` | Committed agent identity |
+| `requestId` | One model call; its rebuilt payloads and response share it |
 | `model.provider`, `model.api`, `model.id` | Actual dispatched model, after routing |
 | `state` | Your namespace's detached, deeply frozen JSON, or `undefined` |
 | `signal` | The child request's abort signal, when available |
@@ -171,6 +192,51 @@ holds and a status entry explaining why agents wait.
 
 Like the other hooks, it doesn't run for the parent or for classifier and
 image calls.
+
+## Observe responses and tool calls
+
+Observers see what an agent did without changing it. A throw is reported
+with your namespace and never fails the agent. Contexts and values are
+detached and frozen.
+
+`onAgentResponse(ctx, message)` runs once per agent model call, after the
+provider's message settles: answers, tool calls, errors, and aborts alike.
+`ctx` shares the `requestId` of any `onAgentRequest` calls for that
+request (calls that fail before `onPayload` runs, such as credential
+errors, still emit `onAgentResponse` without a prior `onAgentRequest`),
+`ctx.model.id` uses `message.responseModel ?? message.model` (the model
+that answered, including fallbacks), and `ctx.signal` aborts on session
+shutdown rather than when the request ends. The message carries the
+content, `usage`, `stopReason`, and `errorMessage`. Compaction summary
+requests get one too; for deferred providers it fires on the `deferred`
+handle rather than the later polled response. Observers start in
+registration order without blocking the agent or each other, and stop once
+shutdown begins.
+
+`onAgentToolStart(ctx, call)` and `onAgentToolEnd(ctx, call, result)` are
+best-effort observers on `pi-durable`'s tool-task boundaries (internal
+codemode classifier and image calls are excluded). `call` has the
+provider-issued `id` (not guaranteed unique across turns), `name`, and
+`arguments`; a call a running tool made, such as one from a script, also
+has the `parentId` of that call. `result` has pre-finalization `isError`
+and `output` (before output-size bounds and nested structured-output
+validation), plus `diagnostics` carrying the error reason and code for
+blocked, invalid, unavailable, interrupted, or aborted calls. `ctx` has
+`sessionId`, `agent`, `state`, and `signal`.
+
+Non-abort tool observers run inline, so keep them quick; abort and
+interruption cleanup notifications do not block `agent_stop` or shutdown.
+A call that parked at a gate (such as an approval or a connecting MCP
+server) runs `onAgentToolStart` again when it wakes, whereas a tool that
+parks during execution (such as `agent_wait`) resumes without it.
+`onAgentToolEnd` runs before commit, so a crash can repeat it; on crash
+recovery mid-execution or for rejected and invalid calls it can run
+without a preceding `onAgentToolStart` in the current process; and
+unstarted calls in an interrupted sequential round or restart-limit
+fallbacks skip tool hooks altogether.
+
+Pi's own events cover the parent. To follow agents' lifecycle, such as when
+one finishes, listen to [`pi-agents:state`](./architecture.md#state-snapshots).
 
 ## Optional consumers
 

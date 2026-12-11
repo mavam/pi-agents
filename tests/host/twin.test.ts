@@ -3454,7 +3454,7 @@ test("resumed codemode script running an unjournaled api() after suspension sees
         async beforeTool(call, _api, context) {
           if (call.name === "read") {
             readEntered.release();
-            await heldUntilAborted(context);
+            await heldUntilAborted(context.abortSignal);
           }
           return undefined;
         },

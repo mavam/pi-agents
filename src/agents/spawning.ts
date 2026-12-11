@@ -499,6 +499,7 @@ async function spawnExecute(
       return textResult(errorText(error), true);
     }
     // Callbacks finish before the commit; a failure starts nothing.
+    context.abortSignal?.throwIfAborted();
     let extensionState = allowed.record.extensionState;
     if (options.inheritExtensionState)
       try {

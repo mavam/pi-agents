@@ -89,9 +89,10 @@ their spawner's snapshot, which each extension may replace for its own
 namespace. Request transformations use the actual dispatched model, so a
 child's provider needn't match the parent's.
 
-Observers ride on pi-durable's own request and tool boundaries rather than
-a mirror of Pi's events, and they report failures instead of failing
-agents: tracing an agent must never change what it does.
+Observers are best-effort callbacks on pi-durable's request and tool-task
+boundaries rather than a mirror of Pi's events, and they report failures
+instead of failing agents or blocking cancellation: tracing an agent must
+never change what it does.
 
 The core stores opaque, namespaced state and awaits callbacks. Decisions
 about budgets, pricing, or approvals stay with the extension that owns

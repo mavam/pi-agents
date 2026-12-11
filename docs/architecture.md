@@ -75,7 +75,7 @@ Co-loaded extensions can observe child agents through `pi.events`, without
 parsing the panel or footer. These events describe children, not the parent
 Pi session's `agent_start` and `agent_settled` lifecycle.
 
-### Creation and request hooks
+### Extension hooks
 
 To capture settings, hold model calls, transform requests, or observe
 responses and tool calls, use [agent extension hooks](./hooks.md). Unlike

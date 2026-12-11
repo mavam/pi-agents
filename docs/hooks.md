@@ -204,29 +204,36 @@ provider's message settles: answers, tool calls, errors, and aborts alike.
 `ctx` shares the `requestId` of any `onAgentRequest` calls for that
 request (calls that fail before `onPayload` runs, such as credential
 errors, still emit `onAgentResponse` without a prior `onAgentRequest`),
-and `ctx.model` names the model that answered. The message carries the
+`ctx.model.id` uses `message.responseModel ?? message.model` (the model
+that answered, including fallbacks), and `ctx.signal` aborts on session
+shutdown rather than when the request ends. The message carries the
 content, `usage`, `stopReason`, and `errorMessage`. Compaction summary
 requests get one too; for deferred providers it fires on the `deferred`
-handle rather than the later polled response. The agent doesn't wait for
-it, and pending notifications stop once the session closes.
+handle rather than the later polled response. Observers start in
+registration order without blocking the agent or each other, and stop once
+shutdown begins.
 
-`onAgentToolStart(ctx, call)` runs before a tool call of an agent runs, and
-`onAgentToolEnd(ctx, call, result)` for every result it writes: executed
-calls and calls that never ran, such as blocked, invalid, interrupted, or
-aborted ones (internal codemode classifier and image calls are excluded).
-`call` has the `id`, `name`, and `arguments`; a call a running tool made,
-such as one from a script, also has the `parentId` of that call. `result`
-has `isError`, `output` (before output-size bounds and nested structured
-output validation), and `diagnostics` (carrying the error reason and code
-for blocked, invalid, unavailable, interrupted, or aborted calls). `ctx`
-has `sessionId`, `agent`, `state`, and `signal`.
+`onAgentToolStart(ctx, call)` and `onAgentToolEnd(ctx, call, result)` are
+best-effort observers on `pi-durable`'s tool-task boundaries (internal
+codemode classifier and image calls are excluded). `call` has the
+provider-issued `id` (not guaranteed unique across turns), `name`, and
+`arguments`; a call a running tool made, such as one from a script, also
+has the `parentId` of that call. `result` has pre-finalization `isError`
+and `output` (before output-size bounds and nested structured-output
+validation), plus `diagnostics` carrying the error reason and code for
+blocked, invalid, unavailable, interrupted, or aborted calls. `ctx` has
+`sessionId`, `agent`, `state`, and `signal`.
 
-The call waits for tool observers, so keep them quick. A call that waited,
-for example for an approval or a connecting MCP server, runs
-`onAgentToolStart` again when it wakes. On crash recovery mid-execution, or
-for rejected and invalid calls, `onAgentToolEnd` can run without a
-preceding `onAgentToolStart` in the current process. On an abort,
-`onAgentToolEnd` delays the abort until it returns.
+Non-abort tool observers run inline, so keep them quick; abort and
+interruption cleanup notifications do not block `agent_stop` or shutdown.
+A call that parked at a gate (such as an approval or a connecting MCP
+server) runs `onAgentToolStart` again when it wakes, whereas a tool that
+parks during execution (such as `agent_wait`) resumes without it.
+`onAgentToolEnd` runs before commit, so a crash can repeat it; on crash
+recovery mid-execution or for rejected and invalid calls it can run
+without a preceding `onAgentToolStart` in the current process; and
+unstarted calls in an interrupted sequential round or restart-limit
+fallbacks skip tool hooks altogether.
 
 Pi's own events cover the parent. To follow agents' lifecycle, such as when
 one finishes, listen to [`pi-agents:state`](./architecture.md#state-snapshots).

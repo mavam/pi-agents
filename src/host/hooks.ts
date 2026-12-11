@@ -43,6 +43,44 @@ import { isCodemodeModelTool } from "./tools.js";
 /** Where a failing observer is reported; it never fails the agent. */
 export type HookReporter = (error: Error) => void;
 
+/** Report an observer error without ever letting a broken reporter throw back. */
+function reportSafe(
+  report: HookReporter,
+  namespace: string,
+  hookName: string,
+  error: unknown,
+): void {
+  try {
+    report(hookError(namespace, hookName, error));
+  } catch {
+    // Reporter failures must never block or fail the agent.
+  }
+}
+
+/** Combine an invocation's abort signal with a host-lifetime shutdown signal. */
+function combineSignals(
+  signal: AbortSignal | undefined,
+  hostSignal: AbortSignal | undefined,
+): AbortSignal | undefined {
+  if (!signal) return hostSignal;
+  if (!hostSignal) return signal;
+  return AbortSignal.any([signal, hostSignal]);
+}
+
+/** Whether a ToolTask result comes from abort or restart-interruption cleanup. */
+function isAbortResult(result: ToolExecutionResult): boolean {
+  return (
+    result.isError === true &&
+    (result.diagnostics?.some(
+      (diagnostic) =>
+        diagnostic.code === "aborted" ||
+        diagnostic.code === "interrupted" ||
+        diagnostic.code === "abandoned",
+    ) ??
+      false)
+  );
+}
+
 /** Await a hook without holding shutdown hostage to an uncooperative listener. */
 async function abortable<T>(
   value: Promise<T>,
@@ -141,9 +179,11 @@ export function beforeRequestHooks(
 export function inheritAgentState(
   sessionId: string,
   hooks: readonly AgentHooks[],
+  hostSignal?: AbortSignal,
 ): SpawningOptions["inheritExtensionState"] {
   if (!hooks.some((hook) => hook.onAgentSpawn)) return undefined;
   return ({ agent, toolCallId, state }) => {
+    if (hostSignal?.aborted) throw new Error("The spawning session has ended");
     const inherited = state ?? {};
     const next: AgentExtensionState = structuredClone(inherited);
     const parent = Object.freeze({
@@ -153,6 +193,8 @@ export function inheritAgentState(
     });
     for (const hook of hooks) {
       if (!hook.onAgentSpawn) continue;
+      if (hostSignal?.aborted)
+        throw new Error("The spawning session has ended");
       try {
         const value = hook.onAgentSpawn(
           Object.freeze({
@@ -210,6 +252,7 @@ export function toolHooks(
   sessionId: string,
   hooks: readonly AgentHooks[],
   report: HookReporter,
+  hostSignal?: AbortSignal,
 ): HookRegistration[] {
   const startObservers = hooks.filter((hook) => hook.onAgentToolStart);
   const endObservers = hooks.filter((hook) => hook.onAgentToolEnd);
@@ -219,45 +262,69 @@ export function toolHooks(
     observers: readonly AgentHooks[],
     api: HookApi,
     context: Context,
+    nonBlocking: boolean,
     prepare: () => (hook: AgentHooks, ctx: AgentToolContext) => unknown,
   ): Promise<undefined> => {
-    if (observers.length === 0) return undefined;
+    if (observers.length === 0 || hostSignal?.aborted) return undefined;
     const id = String(api.conversationId);
     const agent = (await api.snapshot(AgentsDoc, context))?.agents[id];
-    if (!agent) return undefined;
+    if (!agent || hostSignal?.aborted) return undefined;
     const all = agent.extensionState ?? {};
-    const signal = context.abortSignal;
-    signal?.throwIfAborted();
+    const invocationSignal = context.abortSignal;
+    if (!nonBlocking) invocationSignal?.throwIfAborted();
+    const signal = combineSignals(
+      nonBlocking ? undefined : invocationSignal,
+      hostSignal,
+    );
     const identity = Object.freeze({ id, name: agent.name });
     let run: (hook: AgentHooks, ctx: AgentToolContext) => unknown;
     try {
       run = prepare();
     } catch (error) {
-      report(hookError("pi-agents", name, error));
+      if (!hostSignal?.aborted) reportSafe(report, "pi-agents", name, error);
+      return undefined;
+    }
+    const contextFor = (namespace: string): AgentToolContext =>
+      Object.freeze({
+        sessionId,
+        agent: identity,
+        state: Object.hasOwn(all, namespace)
+          ? freezeValue(structuredClone(all[namespace]))
+          : undefined,
+        ...(signal ? { signal } : {}),
+      });
+    if (nonBlocking) {
+      // Abort cleanup runs in a fresh invocation whose signal is not aborted by
+      // `agent_stop`; fire observers without blocking cancellation or shutdown.
+      for (const hook of observers) {
+        if (hostSignal?.aborted) return undefined;
+        try {
+          const pending = run(hook, contextFor(hook.namespace));
+          if (pending instanceof Promise) {
+            void pending.catch((error) => {
+              if (!hostSignal?.aborted)
+                reportSafe(report, hook.namespace, name, error);
+            });
+          }
+        } catch (error) {
+          if (!hostSignal?.aborted)
+            reportSafe(report, hook.namespace, name, error);
+        }
+      }
       return undefined;
     }
     for (const hook of observers) {
-      signal?.throwIfAborted();
+      if (hostSignal?.aborted) return undefined;
+      invocationSignal?.throwIfAborted();
       try {
         await abortable(
-          Promise.resolve(
-            run(
-              hook,
-              Object.freeze({
-                sessionId,
-                agent: identity,
-                state: Object.hasOwn(all, hook.namespace)
-                  ? freezeValue(structuredClone(all[hook.namespace]))
-                  : undefined,
-                ...(signal ? { signal } : {}),
-              }),
-            ),
-          ),
+          Promise.resolve(run(hook, contextFor(hook.namespace))),
           signal,
         );
       } catch (error) {
-        signal?.throwIfAborted();
-        report(hookError(hook.namespace, name, error));
+        if (hostSignal?.aborted) return undefined;
+        invocationSignal?.throwIfAborted();
+        reportSafe(report, hook.namespace, name, error);
       }
     }
     return undefined;
@@ -266,19 +333,33 @@ export function toolHooks(
     hook(ToolTask, {
       beforeTool: (call, api, context) => {
         if (isCodemodeModelTool(call.name)) return undefined;
-        return observe("onAgentToolStart", startObservers, api, context, () => {
-          const detachedCall = toolCallOf(call);
-          return (hook, ctx) => hook.onAgentToolStart?.(ctx, detachedCall);
-        });
+        return observe(
+          "onAgentToolStart",
+          startObservers,
+          api,
+          context,
+          false,
+          () => {
+            const detachedCall = toolCallOf(call);
+            return (hook, ctx) => hook.onAgentToolStart?.(ctx, detachedCall);
+          },
+        );
       },
       afterTool: (call, result, api, context) => {
         if (isCodemodeModelTool(call.name)) return undefined;
-        return observe("onAgentToolEnd", endObservers, api, context, () => {
-          const detachedCall = toolCallOf(call);
-          const detachedResult = toolResultOf(result);
-          return (hook, ctx) =>
-            hook.onAgentToolEnd?.(ctx, detachedCall, detachedResult);
-        });
+        return observe(
+          "onAgentToolEnd",
+          endObservers,
+          api,
+          context,
+          isAbortResult(result),
+          () => {
+            const detachedCall = toolCallOf(call);
+            const detachedResult = toolResultOf(result);
+            return (hook, ctx) =>
+              hook.onAgentToolEnd?.(ctx, detachedCall, detachedResult);
+          },
+        );
       },
     }),
   ];
@@ -289,6 +370,9 @@ export class AgentRequestHooks {
   private agents: AgentsState["agents"] = {};
   private readonly identities = new Map<string, string>();
   private unsubscribe?: () => void;
+  private readonly shutdown = new AbortController();
+  private readonly hostSignal?: AbortSignal;
+  private readonly onHostAbort?: () => void;
   private disposed = false;
 
   constructor(
@@ -296,11 +380,26 @@ export class AgentRequestHooks {
     private readonly sessionId: string,
     private readonly hooks: readonly AgentHooks[],
     private readonly report: HookReporter = () => {},
+    hostSignal?: AbortSignal,
   ) {
+    this.hostSignal = hostSignal;
+    if (hostSignal) {
+      if (hostSignal.aborted) {
+        this.disposed = true;
+        this.shutdown.abort(hostSignal.reason);
+      } else {
+        this.onHostAbort = () => {
+          this.disposed = true;
+          this.shutdown.abort(hostSignal.reason);
+        };
+        hostSignal.addEventListener("abort", this.onHostAbort, { once: true });
+      }
+    }
     const streamSimple: Models["streamSimple"] = (model, context, options) => {
       const id = options?.sessionId && this.identities.get(options.sessionId);
       const agent = id ? this.agents[id] : undefined;
-      if (!id || !agent) return models.streamSimple(model, context, options);
+      if (!id || !agent || this.isDisposed())
+        return models.streamSimple(model, context, options);
       const state = freezeValue(
         structuredClone(agent.extensionState ?? {}),
       ) as Record<string, ReadonlyAgentExtensionValue>;
@@ -311,6 +410,7 @@ export class AgentRequestHooks {
       const contextOf = (
         namespace: string,
         dispatched: { provider: string; api: string; id: string },
+        ctxSignal: AbortSignal | undefined,
       ): AgentRequestContext =>
         Object.freeze({
           sessionId: this.sessionId,
@@ -322,7 +422,7 @@ export class AgentRequestHooks {
             id: dispatched.id,
           }),
           state: Object.hasOwn(state, namespace) ? state[namespace] : undefined,
-          signal,
+          signal: ctxSignal,
         });
       const stream = models.streamSimple(model, context, {
         ...options,
@@ -342,7 +442,7 @@ export class AgentRequestHooks {
               const replacement = await abortable(
                 Promise.resolve(
                   hook.onAgentRequest(
-                    contextOf(hook.namespace, actualModel),
+                    contextOf(hook.namespace, actualModel, signal),
                     payload,
                   ),
                 ),
@@ -359,10 +459,13 @@ export class AgentRequestHooks {
         },
       });
       if (this.hooks.some((hook) => hook.onAgentResponse))
-        void stream
-          .result()
-          .then((message) => this.respond(message, contextOf))
-          .catch(() => {});
+        void stream.result().then(
+          (message) => this.respond(message, contextOf),
+          (error) => {
+            if (!this.isDisposed() && !signal?.aborted)
+              reportSafe(this.report, "pi-agents", "onAgentResponse", error);
+          },
+        );
       return stream;
     };
     const completeSimple: Models["completeSimple"] = (
@@ -380,36 +483,50 @@ export class AgentRequestHooks {
     });
   }
 
-  /** Each observer in turn, with the model that actually answered. */
-  private async respond(
+  private isDisposed(): boolean {
+    return this.disposed || this.hostSignal?.aborted === true;
+  }
+
+  /** Start each observer in registration order without letting a slow one stall others. */
+  private respond(
     message: AssistantMessage,
     contextOf: (
       namespace: string,
       model: { provider: string; api: string; id: string },
+      ctxSignal: AbortSignal | undefined,
     ) => AgentRequestContext,
-  ): Promise<void> {
-    if (this.disposed) return;
+  ): void {
+    if (this.isDisposed()) return;
     let detached: AssistantMessage;
     try {
       detached = freezeValue(structuredClone(message));
     } catch (error) {
-      if (!this.disposed)
-        this.report(hookError("pi-agents", "onAgentResponse", error));
+      if (!this.isDisposed())
+        reportSafe(this.report, "pi-agents", "onAgentResponse", error);
       return;
     }
     const model = {
       provider: message.provider,
       api: message.api,
-      id: message.model,
+      id: message.responseModel ?? message.model,
     };
     for (const hook of this.hooks) {
-      if (this.disposed) return;
+      if (this.isDisposed()) return;
       if (!hook.onAgentResponse) continue;
       try {
-        await hook.onAgentResponse(contextOf(hook.namespace, model), detached);
+        const pending = hook.onAgentResponse(
+          contextOf(hook.namespace, model, this.shutdown.signal),
+          detached,
+        );
+        if (pending instanceof Promise) {
+          void pending.catch((error) => {
+            if (!this.isDisposed())
+              reportSafe(this.report, hook.namespace, "onAgentResponse", error);
+          });
+        }
       } catch (error) {
-        if (!this.disposed)
-          this.report(hookError(hook.namespace, "onAgentResponse", error));
+        if (!this.isDisposed())
+          reportSafe(this.report, hook.namespace, "onAgentResponse", error);
       }
     }
   }
@@ -470,6 +587,9 @@ export class AgentRequestHooks {
 
   dispose(): void {
     this.disposed = true;
+    if (this.hostSignal && this.onHostAbort)
+      this.hostSignal.removeEventListener("abort", this.onHostAbort);
+    this.shutdown.abort();
     this.unsubscribe?.();
     this.unsubscribe = undefined;
     this.identities.clear();

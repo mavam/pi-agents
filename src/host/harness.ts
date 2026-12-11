@@ -60,6 +60,8 @@ export interface AgentHarnessOptions {
     hooks: readonly AgentHooks[];
     /** Where failing response observers are reported. */
     report?: HookReporter;
+    /** Aborted when the owning session begins shutting down. */
+    signal?: AbortSignal;
   };
   onReport?: (report: HarnessReport) => void;
   /** Open a tool twin in `cwd` with Pi's MCP and these packages'
@@ -316,6 +318,7 @@ export async function openAgentHarness(
         options.lifecycle.sessionId,
         options.lifecycle.hooks,
         options.lifecycle.report,
+        options.lifecycle.signal,
       )
     : undefined;
   let harness: Harness | undefined;
@@ -369,11 +372,13 @@ export async function openAgentHarness(
       harness: opened,
       anchor,
       close: async () => {
+        // Fence response observers before closing the harness so teardown
+        // aborts never emit `onAgentResponse` into an outgoing session.
+        requests?.dispose();
         try {
           await opened.close(CONTEXT);
         } finally {
           unobserve?.();
-          requests?.dispose();
           try {
             await envs.cleanup(CONTEXT);
           } finally {
@@ -387,11 +392,11 @@ export async function openAgentHarness(
       },
     };
   } catch (error) {
+    requests?.dispose();
     try {
       await harness?.close(CONTEXT);
     } finally {
       unobserve?.();
-      requests?.dispose();
       try {
         await envs.cleanup(CONTEXT);
       } finally {

@@ -72,13 +72,20 @@ export function discoverAgentHooks(
   }
   const valid: AgentHooks[] = [];
   for (const value of collected) {
-    const candidate = (
-      typeof value === "object" && value !== null ? value : {}
-    ) as Partial<AgentHooks>;
-    const { namespace } = candidate;
-    const callbacks = Object.fromEntries(
-      CALLBACKS.map((name) => [name, candidate[name]]),
-    );
+    let namespace: unknown;
+    let callbacks: Record<string, unknown>;
+    try {
+      const candidate = (
+        typeof value === "object" && value !== null ? value : {}
+      ) as Partial<AgentHooks>;
+      namespace = candidate.namespace;
+      callbacks = Object.fromEntries(
+        CALLBACKS.map((name) => [name, candidate[name]]),
+      );
+    } catch {
+      problems.push(`invalid registration ${label(namespace)}`);
+      continue;
+    }
     if (
       typeof namespace !== "string" ||
       !NAMESPACE.test(namespace) ||

@@ -1,11 +1,17 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { BACKGROUND_CONTEXT as CONTEXT } from "@earendil-works/chord/context";
+import { type ClassifierResult, createProvider } from "@earendil-works/pi-ai";
 import {
   type FauxResponseFactory,
   fauxAssistantMessage,
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
-import { type ConversationId, ProviderDoc } from "@earendil-works/pi-durable";
+import {
+  type ConversationId,
+  hook,
+  ProviderDoc,
+  ToolTask,
+} from "@earendil-works/pi-durable";
 import { AgentsDoc } from "../../src/agents/records.js";
 import type { AgentService } from "../../src/agents/service.js";
 import type {
@@ -239,7 +245,8 @@ describe("agent lifecycle hooks", () => {
 
     const ids = new Set(requests.map((ctx) => ctx.requestId));
     expect(ids.size).toBe(requests.length);
-    expect(responses.length).toBeGreaterThan(0);
+    await until(() => responses.length === requests.length);
+    expect(new Set(responses.map(({ ctx }) => ctx.requestId))).toEqual(ids);
     for (const { ctx, stopReason } of responses) {
       expect(ids.has(ctx.requestId)).toBe(true);
       expect(["stop", "toolUse"]).toContain(stopReason);
@@ -252,31 +259,64 @@ describe("agent lifecycle hooks", () => {
     );
   });
 
-  test("tool observers report diagnostics, skip internal codemode model calls, and stop reporting after dispose", async () => {
+  test("tool observers report diagnostics, skip internal codemode model calls, isolate bad errors, and never hang stop or shutdown", async () => {
     const { faux, models } = createFaux();
-    models.setProvider({
-      id: "cls",
-      chat: [],
-      image: [],
-      classifier: [
-        {
-          id: "cls-1",
-          name: "Classifier",
-          api: "pi-decision",
-          provider: "cls",
-          baseUrl: "https://example.invalid",
-          input: ["text"],
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          contextWindow: 1000,
+    let classifyCalls = 0;
+    models.setProvider(
+      createProvider({
+        id: "cls",
+        auth: {
+          apiKey: { name: "Test", resolve: async () => ({ auth: {} }) },
         },
-      ],
-      classify: async (_model, _ctx, _opts) => ({
-        answers: { ok: true },
-        stopReason: "stop",
+        models: [
+          {
+            id: "cls-1",
+            name: "Classifier",
+            api: "cls-api",
+            provider: "cls",
+            baseUrl: "https://example.invalid",
+            input: ["text"],
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+            type: "classifier",
+            contextWindow: 1000,
+          },
+        ],
+        classifiers: {
+          "cls-api": {
+            classify: async (model): Promise<ClassifierResult> => {
+              classifyCalls += 1;
+              return {
+                api: model.api,
+                provider: model.provider,
+                model: model.id,
+                answers: {
+                  ok: { value: true },
+                } as unknown as ClassifierResult["answers"],
+                usage: {
+                  input: 1,
+                  output: 1,
+                  cacheRead: 0,
+                  cacheWrite: 0,
+                  totalTokens: 2,
+                  cost: {
+                    input: 0,
+                    output: 0,
+                    cacheRead: 0,
+                    cacheWrite: 0,
+                    total: 0,
+                  },
+                },
+                stopReason: "stop",
+                timestamp: 0,
+              };
+            },
+          },
+        },
       }),
-    });
+    );
     const starts: AgentToolCall[] = [];
     const ends: { call: AgentToolCall; result: AgentToolResult }[] = [];
+    const reports: string[] = [];
     const step: FauxResponseFactory = (context) => {
       const last = context.messages.at(-1);
       if (last?.role === "toolResult") {
@@ -295,7 +335,8 @@ describe("agent lifecycle hooks", () => {
           [
             fauxToolCall("codemode", {
               code: `await tools.agent_status({});
-await models.classify("cls/cls-1", { state: {}, questions: { ok: { type: "bool", instructions: "ok?", criteria: { true: "yes", false: "no" } } } });
+const model = await models.getModelOfType("classifier", "cls", "cls-1");
+await models.classify(model, { state: {}, questions: { ok: { type: "bool", instructions: "ok?", criteria: { true: "yes", false: "no" } } } });
 return "ok";`,
             }),
           ],
@@ -315,7 +356,16 @@ return "ok";`,
     faux.setResponses(Array.from({ length: 20 }, () => step));
     const service = await open({
       models,
+      onHookReport: (error) => reports.push(error.message),
       hooks: [
+        {
+          // Throwing an Error with a non-string message must still report and
+          // never block the tool or prevent subsequent observers from running.
+          namespace: "bad-error",
+          onAgentToolStart: () => {
+            throw Object.assign(new Error(), { message: null });
+          },
+        },
         {
           namespace: "obs",
           onAgentSpawn: () => {
@@ -339,6 +389,14 @@ return "ok";`,
     });
     await service.wait([graph.id]);
 
+    // Classifier actually ran, nested `agent_status` carried `parentId`, and
+    // internal `pi.codemode.*` model calls stayed hidden from tool observers.
+    expect(classifyCalls).toBe(1);
+    expect(service.get("cm")?.result?.text).toContain("ok");
+    expect(reports).toContain(
+      "Agent extension bad-error: onAgentToolStart failed",
+    );
+
     // Rejected calls reach `onAgentToolEnd` with diagnostics and no `onAgentToolStart`.
     expect(starts.some((call) => call.name === "no_such_tool")).toBe(false);
     const missing = ends.find((each) => each.call.name === "no_such_tool");
@@ -349,7 +407,6 @@ return "ok";`,
       ]),
     );
 
-    // Nested calls carry `parentId`, and internal `pi.codemode.*` model calls are skipped.
     const cmCall = starts.find((call) => call.name === "codemode");
     const nested = starts.find((call) => call.name === "agent_status");
     expect(cmCall).toBeDefined();
@@ -368,61 +425,161 @@ return "ok";`,
       service.list().some((agent) => agent.name === "spawner.helper"),
     ).toBe(false);
 
-    // `AgentRequestHooks.dispose()` suppresses responses that settle afterwards.
-    const harness = hostOf(service).harness.harness;
-    const agentId = Object.keys(
-      (await harness.snapshot(AgentsDoc, CONTEXT))?.agents ?? {},
-    )[0];
-    const identity = await harness.snapshot(
-      ProviderDoc,
-      Number(agentId) as ConversationId,
-      CONTEXT,
-    );
-    if (!identity) throw new Error("expected provider identity");
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
+    // Stopping an active tool whose `onAgentToolEnd` never resolves must not
+    // hang `service.stop()` or `closeService()`.
+    let enteredTool!: () => void;
+    const toolRunning = new Promise<void>((resolve) => {
+      enteredTool = resolve;
     });
-    let lateResponses = 0;
-    let lateReports = 0;
-    const facade = new AgentRequestHooks(
+    let abortObserved = false;
+    const stoppable = await open({
       models,
-      "test-parent",
-      [
+      taskHooks: [
+        hook(ToolTask, {
+          async beforeTool(call, _api, context) {
+            if (call.name === "agent_status") {
+              enteredTool();
+              await new Promise((_resolve, reject) => {
+                context.abortSignal?.addEventListener(
+                  "abort",
+                  () => reject(context.abortSignal?.reason),
+                  { once: true },
+                );
+              });
+            }
+            return undefined;
+          },
+        }),
+      ],
+      hooks: [
         {
-          namespace: "late",
-          onAgentResponse: () => {
-            lateResponses += 1;
-            throw new Error("should not run after dispose");
+          namespace: "hang-on-end",
+          onAgentToolEnd: (_ctx, _call, result) => {
+            if (result.diagnostics?.some((d) => d.code === "aborted")) {
+              abortObserved = true;
+              return new Promise(() => {});
+            }
+            return undefined;
           },
         },
       ],
-      () => {
-        lateReports += 1;
-      },
-    );
-    await facade.start(harness);
+    });
     faux.setResponses([
-      async () => {
-        await gate;
-        return fauxAssistantMessage("late");
+      () =>
+        fauxAssistantMessage([fauxToolCall("agent_status", {})], {
+          stopReason: "toolUse",
+        }),
+      () => fauxAssistantMessage("unreachable"),
+    ]);
+    await stoppable.spawnGraph({
+      agents: [spawn("worker", "call-status")],
+    });
+    await toolRunning;
+    await stoppable.stop("worker");
+    expect(abortObserved).toBe(true);
+    await closeService(stoppable);
+    services = services.filter((item) => item !== stoppable);
+  });
+
+  test("response observers use responseModel, don't starve peers, and stop before teardown aborts", async () => {
+    const { faux, models } = createFaux();
+    let releaseRequest!: () => void;
+    const requestGate = new Promise<void>((resolve) => {
+      releaseRequest = resolve;
+    });
+    let inFlightEntered!: () => void;
+    const inFlight = new Promise<void>((resolve) => {
+      inFlightEntered = resolve;
+    });
+    let releaseSlow!: () => void;
+    const slowObserver = new Promise<void>((resolve) => {
+      releaseSlow = resolve;
+    });
+    const requestIds: string[] = [];
+    const peerSeen: {
+      requestId: string;
+      modelId: string;
+      signalAborted: boolean | undefined;
+    }[] = [];
+    const teardownSeen: string[] = [];
+    let mode: "fallback" | "teardown" = "fallback";
+    faux.setResponses([
+      async (_context, options, _state, model) => {
+        // Two rebuilt payloads must share one requestId.
+        await options?.onPayload?.({ attempt: 1 }, model);
+        await options?.onPayload?.({ attempt: 2 }, model);
+        return {
+          ...fauxAssistantMessage("ok"),
+          responseModel: "fallback-model",
+        };
+      },
+      async (_context, options) => {
+        inFlightEntered();
+        await Promise.race([
+          requestGate,
+          new Promise<void>((resolve) => {
+            options?.signal?.addEventListener("abort", () => resolve(), {
+              once: true,
+            });
+          }),
+        ]);
+        return fauxAssistantMessage("aborted", { stopReason: "aborted" });
       },
     ]);
-    const pending = facade.models
-      .streamSimple(
-        faux.getModel(),
-        { messages: [] },
+    const service = await open({
+      models,
+      hooks: [
         {
-          sessionId: identity.sessionId,
+          namespace: "a-slow",
+          onAgentRequest: (ctx) => {
+            requestIds.push(ctx.requestId);
+            return undefined;
+          },
+          onAgentResponse: async (_ctx, message) => {
+            if (mode === "teardown") teardownSeen.push(message.stopReason);
+            await slowObserver;
+          },
         },
-      )
-      .result();
-    facade.dispose();
-    release();
-    await pending;
+        {
+          namespace: "b-peer",
+          onAgentResponse: (ctx, message) => {
+            if (mode === "teardown") {
+              teardownSeen.push(message.stopReason);
+              return;
+            }
+            peerSeen.push({
+              requestId: ctx.requestId,
+              modelId: ctx.model.id,
+              signalAborted: ctx.signal?.aborted,
+            });
+          },
+        },
+      ],
+    });
+    await service.spawnGraph({ agents: [spawn("one", "first")] });
+    await service.wait(["one"]);
+    // Peer B must receive the response immediately even while A is still held,
+    // with `responseModel` as `ctx.model.id` and a non-aborted signal.
+    await until(() => peerSeen.length === 1);
+    expect(requestIds).toHaveLength(2);
+    expect(requestIds[0]).toBe(requestIds[1]);
+    expect(peerSeen[0]).toEqual({
+      requestId: requestIds[0],
+      modelId: "fallback-model",
+      signalAborted: false,
+    });
+    releaseSlow();
+
+    // Closing the host during an in-flight request must fence observers before
+    // `harness.close()` aborts the provider stream.
+    mode = "teardown";
+    await service.spawnGraph({ agents: [spawn("two", "second")] });
+    await inFlight;
+    await closeService(service);
+    services = services.filter((item) => item !== service);
+    releaseRequest();
     await briefly();
-    expect(lateResponses).toBe(0);
-    expect(lateReports).toBe(0);
+    expect(teardownSeen).toEqual([]);
   });
 
   test("before-request hooks hold model calls; stopping ends a hold", async () => {

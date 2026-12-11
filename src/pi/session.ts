@@ -88,6 +88,7 @@ export class SessionHost {
   private harness: AgentHarness | undefined;
   private opening: Promise<AgentService> | undefined;
   private lock: StorageLock | undefined;
+  private lifecycle: AbortController | undefined;
   private sessionId: string | undefined;
   private ctx: ExtensionContext | undefined;
   private unsubscribe: (() => void) | undefined;
@@ -247,6 +248,7 @@ export class SessionHost {
     }
     let harness: AgentHarness | undefined;
     let service: AgentService | undefined;
+    const lifecycle = new AbortController();
     // Reports name agents once the service knows them; the harness reports
     // tasks it recovers as it opens, before.
     let describe: AgentService | undefined;
@@ -271,16 +273,21 @@ export class SessionHost {
           new Error(`${twinExtensions.error}; agents get no extension tools`),
         );
       const reportHook = (error: Error) => {
-        if (this.epoch === epoch) this.report(error);
+        if (this.epoch === epoch && !lifecycle.signal.aborted)
+          this.report(error);
       };
       const models = await resolveModels(modelRegistry);
       const extensions = createAgentExtensions({
         ...(limit === undefined ? {} : { maxWorkingAgents: limit }),
         hooks: [
           ...beforeRequestHooks(sessionId, this.hooks),
-          ...toolHooks(sessionId, this.hooks, reportHook),
+          ...toolHooks(sessionId, this.hooks, reportHook, lifecycle.signal),
         ],
-        inheritExtensionState: inheritAgentState(sessionId, this.hooks),
+        inheritExtensionState: inheritAgentState(
+          sessionId,
+          this.hooks,
+          lifecycle.signal,
+        ),
         prompt: { trusted: () => this.trusted, skills: this.skills.get },
         resolveHelper: (request, defaults) => {
           const current = this.ctx;
@@ -302,6 +309,7 @@ export class SessionHost {
           sessionId,
           hooks: this.hooks,
           report: reportHook,
+          signal: lifecycle.signal,
         },
         onReport,
         twin: {
@@ -333,19 +341,23 @@ export class SessionHost {
       for (const report of early.splice(0)) this.reportHarness(service, report);
       // A shutdown or session start meanwhile: don't resume work for a
       // session that is gone.
-      if (this.epoch !== epoch)
+      if (this.epoch !== epoch) {
+        lifecycle.abort();
         throw new AgentError("The session ended while agents opened");
+      }
       // Work a previous process left unfinished continues now.
       harness.harness.resume();
       this.service = service;
       this.harness = harness;
       this.lock = lock;
+      this.lifecycle = lifecycle;
       this.persistent = persistent;
       this.unsubscribe = service.subscribe(() => this.emit());
       this.watchFailure(harness);
       this.emit();
       return service;
     } catch (error) {
+      lifecycle.abort();
       for (const report of early.splice(0))
         if (report.kind !== "storage_failed") this.report(report.error);
       try {
@@ -492,6 +504,7 @@ export class SessionHost {
     } = {},
   ): Promise<void> {
     this.epoch++;
+    this.lifecycle?.abort();
     if (options.muteUsage) {
       this.acceptUsage = false;
       this.usageHeld = false;
@@ -525,11 +538,14 @@ export class SessionHost {
     const service = this.service;
     const harness = this.harness;
     const lock = this.lock;
+    const lifecycle = this.lifecycle;
     const unsubscribe = this.unsubscribe;
     this.service = undefined;
     this.harness = undefined;
     this.lock = undefined;
+    this.lifecycle = undefined;
     this.unsubscribe = undefined;
+    lifecycle?.abort();
     // A failed harness has nothing left to close, so its close may throw.
     const closeHarness = async () => {
       try {

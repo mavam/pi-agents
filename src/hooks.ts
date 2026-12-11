@@ -78,7 +78,8 @@ export interface AgentBeforeRequestContext {
 }
 
 export interface AgentToolCall {
-  /** Unique within the agent; a nested call's ID extends its parent's. */
+  /** Provider-issued call ID (not guaranteed unique across turns); a nested
+   * call's ID extends its parent's. */
   readonly id: string;
   readonly name: string;
   readonly arguments: ReadonlyAgentExtensionValue;
@@ -101,8 +102,9 @@ export interface AgentToolDiagnostic {
 }
 
 export interface AgentToolResult {
+  /** Pre-finalization error flag (nested structured-output validation runs after tool hooks). */
   readonly isError: boolean;
-  /** What the model gets, if the result carries it. */
+  /** Pre-finalization output before output-size bounds, if the result carries it. */
   readonly output?: ToolResultMessage["content"];
   /** Model-visible diagnostics, such as why a call was blocked, invalid,
    * interrupted, or aborted. */
@@ -134,20 +136,25 @@ export interface AgentHooks {
   readonly beforeAgentRequest?: (
     ctx: AgentBeforeRequestContext,
   ) => void | Promise<void>;
-  /** Observes each model response (including errors, aborts, and deferred
-   * handles) of an agent request. A throw is reported. */
+  /** Best-effort observer for each model response (including errors, aborts,
+   * and deferred handles) of an agent request. `ctx.model.id` uses
+   * `message.responseModel ?? message.model`; `ctx.signal` aborts on host
+   * shutdown. A throw is reported. */
   readonly onAgentResponse?: (
     ctx: AgentRequestContext,
     message: AssistantMessage,
   ) => void | Promise<void>;
-  /** Observes a tool call before it runs; may repeat for a call that waited.
+  /** Best-effort observer before a tool call runs; may repeat after a gate
+   * sleep (such as an approval or MCP startup wait), not execution parks.
    * The call waits until this settles. A throw is reported. */
   readonly onAgentToolStart?: (
     ctx: AgentToolContext,
     call: AgentToolCall,
   ) => void | Promise<void>;
-  /** Observes every result of a tool call, including calls that never ran.
-   * The result waits until this settles. A throw is reported. */
+  /** Best-effort pre-commit observer for ToolTask results (including blocked,
+   * invalid, unavailable, interrupted, and aborted calls; unstarted calls in
+   * interrupted sequential rounds and restart-limit fallbacks skip hooks).
+   * Abort notifications do not block cancellation or shutdown. A throw is reported. */
   readonly onAgentToolEnd?: (
     ctx: AgentToolContext,
     call: AgentToolCall,

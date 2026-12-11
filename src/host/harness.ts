@@ -41,7 +41,11 @@ import type { AgentHooks } from "../hooks.js";
 import { ExecutionEnvs } from "./harness-setup.js";
 import { AgentRequestHooks, type HookReporter } from "./hooks.js";
 import { ToolTwin, twinWanted } from "./twin.js";
-import { reachForToolCall, type TwinTools } from "./twin-tools.js";
+import {
+  reachForToolCall,
+  type TwinTools,
+  usesCodemodeDiscovery,
+} from "./twin-tools.js";
 
 const CONTEXT = BACKGROUND_CONTEXT;
 
@@ -101,8 +105,12 @@ async function openTwin(
 }
 
 /** Minimal read-only view of pi-durable's `pi.codemode.run` document to check
- * whether an `execute`-phase codemode task already saved its initial catalog. */
-const CodemodeRunSnapshotDoc = defineDoc<{ start?: JsonValue }>({
+ * whether an `execute`-phase codemode task already saved its initial catalog
+ * or settled its outcome. */
+const CodemodeRunSnapshotDoc = defineDoc<{
+  start?: JsonValue;
+  result?: JsonValue;
+}>({
   kind: "pi.codemode.run",
   version: 1,
   scope: "task",
@@ -213,18 +221,22 @@ async function waitForResumedMcp(
       if (call.name === CODEMODE_TOOL_NAME) {
         const checkpoint = record.state
           .checkpoint as Partial<ToolTaskCheckpoint> | null;
-        // A codemode call that crashed after committing `execute` but before
-        // saving `pi.codemode.run.start` skips `beforeTool` and must build its
-        // initial catalog on resume (including any dynamically computed tools).
-        // Once `start` is saved, `beforeNestedTool` handles new calls lazily
-        // and skips already-settled calls.
+        // An unfinished codemode call in `execute` skips `beforeTool`: wait
+        // before taking its execution snapshot if `pi.codemode.run.start` was
+        // not saved yet, or if the script uses a discovery global (`api()`,
+        // `searchTools()`, `describeNamespace()`, `describeTool()`) which reads
+        // live tools from `api.agent()` without passing through `beforeNestedTool`.
         if (checkpoint?.phase === "execute") {
           const run = await harness.snapshot(
             CodemodeRunSnapshotDoc,
             record.id,
             CONTEXT,
           );
-          if (run?.start === undefined) needAll = true;
+          if (
+            run?.result === undefined &&
+            (run?.start === undefined || usesCodemodeDiscovery(call.arguments))
+          )
+            needAll = true;
         }
         continue;
       }

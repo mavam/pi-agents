@@ -70,6 +70,7 @@ const hang = process.env.HANG === "1";
 const noTools = process.env.NO_TOOLS === "1";
 const hasResources = process.env.RESOURCES === "1";
 const toolName = process.env.TOOL_NAME ?? "ping";
+const inputProperty = process.argv[2];
 const replyText = process.env.REPLY_TEXT ?? "mcp-pong";
 const holdFile = process.env.CALL_HOLD_FILE;
 const startedFile = process.env.CALL_STARTED_FILE;
@@ -123,7 +124,12 @@ rl.on("line", (line) => {
               {
                 name: toolName,
                 description: "Test ping tool",
-                inputSchema: { type: "object", properties: {} },
+                inputSchema: {
+                  type: "object",
+                  properties: inputProperty
+                    ? { [inputProperty]: { type: "string" } }
+                    : {},
+                },
                 annotations: { readOnlyHint: true },
               },
             ],
@@ -418,7 +424,7 @@ test("codemode lists the twin's namespaces and describes them", async () => {
   const result = service.get("a")?.result?.text ?? "";
   expect(result).toContain("The twin's tools");
   expect(result).toContain("twin_ping");
-  expect(prompts[0]).toContain("## twin");
+  expect(prompts[0]).toContain("- twin: The twin's tools");
 });
 
 test("codemode scripts see a twin tool's output schema and structured output", async () => {
@@ -959,12 +965,17 @@ test("a hanging MCP server does not block harness open or unrelated calls, shows
   await service.wait(["a", "b"]);
   expect(service.get("a")?.result?.text).toContain("no-mcp-needed");
   expect(service.get("b")?.result?.text).toBe("answered");
-  expect(prompts.get("run-codemode")).toContain("## mcp__hanging");
-  expect(prompts.get("run-codemode")).toContain("Hanging MCP server");
-  expect(prompts.get("run-codemode")).toContain("## mcp__kept");
+  expect(prompts.get("run-codemode")).toContain(
+    "- mcp__hanging: Hanging MCP server",
+  );
+  expect(prompts.get("run-codemode")).toContain(
+    "- mcp__kept: Kept global server",
+  );
   expect(prompts.get("run-codemode")).not.toContain("mcp__invalid_url");
   expect(prompts.get("run-codemode")).not.toContain("mcp__invalid_protocol");
-  expect(prompts.get("run-codemode")).toContain("## mcp__stateless_protocol");
+  expect(prompts.get("run-codemode")).toContain(
+    "- mcp__stateless_protocol: Stateless MCP server",
+  );
   expect(prompts.get("no-codemode")).toContain(
     "- mcp__hanging: Hanging MCP server",
   );
@@ -3042,4 +3053,450 @@ export default function (pi) {
   } finally {
     await twin.close();
   }
+});
+
+test("codemode waits on cold startup for dotted, globalThis, relaxed, resource-alias, and api() MCP calls", async () => {
+  const cwd = trackedTempDir("pi-agents-mcp-190-reach-");
+  const script = mcpServerScript(cwd);
+  const initHold = path.join(cwd, "docs.hold");
+  fs.writeFileSync(initHold, "1");
+  writeProjectMcp(cwd, {
+    docs: {
+      command: process.execPath,
+      args: [script],
+      env: {
+        INIT_HOLD_FILE: initHold,
+        RESOURCES: "1",
+        TOOL_NAME: "ping",
+        REPLY_TEXT: "docs-190",
+      },
+      description: "Usage rules:\nDocs server",
+    },
+  });
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const prompts = new Map<string, string>();
+  const scripts: Record<string, string> = {
+    dotted: "return (await tools.mcp.docs.ping({})).content[0].text;",
+    global:
+      "return (await globalThis.tools.mcp__docs__ping({})).content[0].text;",
+    cased: "return (await tools.MCP__Docs__Ping({})).content[0].text;",
+    compact: "return (await tools.mcpdocsping({})).content[0].text;",
+    lookup: 'return await api("docs");',
+    resources: "return await tools.listMcpResources({});",
+  };
+  const enteredCalls = new Set<string>();
+  const allEntered = gate();
+  faux.setResponses(
+    Array.from({ length: 24 }, () => (context) => {
+      const user = context.messages.find((message) => message.role === "user");
+      const job =
+        typeof user?.content === "string"
+          ? user.content
+          : (user?.content
+              .flatMap((block) => (block.type === "text" ? [block.text] : []))
+              .join("") ?? "");
+      if (!prompts.has(job))
+        prompts.set(
+          job,
+          JSON.stringify(
+            context.messages.filter((message) => message.role === "system"),
+          ),
+        );
+      const last = context.messages.at(-1);
+      if (last?.role === "toolResult")
+        return fauxAssistantMessage(
+          last.content
+            .map((block) => (block.type === "text" ? block.text : ""))
+            .join(""),
+        );
+      return fauxAssistantMessage(
+        [fauxToolCall("codemode", { code: scripts[job] ?? 'return "none"' })],
+        { stopReason: "toolUse" },
+      );
+    }),
+  );
+  const names = Object.keys(scripts);
+  const service = await openService({
+    cwd,
+    trusted: true,
+    twin: true,
+    twinStartupWaitMs: 10_000,
+    taskHooks: [
+      hook(ToolTask, {
+        beforeTool(call) {
+          if (call.name === CODEMODE_TOOL_NAME && fs.existsSync(initHold)) {
+            enteredCalls.add(JSON.stringify(call.arguments));
+            if (enteredCalls.size === names.length) allEntered.release();
+          }
+          return undefined;
+        },
+      }),
+    ],
+    models,
+  });
+  services.push(service);
+  await service.spawnGraph({
+    agents: names.map((name) => ({
+      name,
+      job: name,
+      cwd,
+      model: MODEL,
+      tools: ["codemode"],
+    })),
+  });
+  // Release the server only after every agent's codemode call entered `beforeTool`
+  // while `docs` was still connecting, guaranteeing every cold reach path parked.
+  await allEntered.promise;
+  fs.rmSync(initHold, { force: true });
+  await service.wait(names);
+  expect(service.get("dotted")?.result?.text).toContain("docs-190");
+  expect(service.get("global")?.result?.text).toContain("docs-190");
+  expect(service.get("cased")?.result?.text).toContain("docs-190");
+  expect(service.get("compact")?.result?.text).toContain("docs-190");
+  expect(service.get("lookup")?.result?.text).toContain("mcp__docs__ping");
+  expect(service.get("resources")?.result?.text).toContain("test://doc");
+  expect(prompts.get("dotted")).toContain("- mcp__docs: Docs server");
+});
+
+test("undeclarable MCP tools move to codemode, stay out of tool_search, and settled script-only servers leave tool_namespaces", async () => {
+  const cwd = trackedTempDir("pi-agents-mcp-undeclarable-");
+  const script = mcpServerScript(cwd);
+  writeProjectMcp(cwd, {
+    atlas: {
+      command: process.execPath,
+      args: [script, "$vectorSearch"],
+      env: {
+        TOOL_NAME: "search",
+        REPLY_TEXT: "atlas-ok",
+      },
+      exposure: "direct",
+      description: "Atlas direct",
+    },
+    script_only: {
+      command: process.execPath,
+      args: [script, "$vectorSearch"],
+      env: {
+        TOOL_NAME: "find",
+        REPLY_TEXT: "script-only-ok",
+      },
+      exposure: "deferred",
+      description: "Script-only deferred",
+    },
+    searchable: {
+      command: process.execPath,
+      args: [script],
+      env: {
+        TOOL_NAME: "ping",
+        REPLY_TEXT: "ping-ok",
+      },
+      exposure: "deferred",
+      description: "Searchable deferred",
+    },
+  });
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const turns = new Map<
+    string,
+    Array<{ tools: string[]; namespaces?: string }>
+  >();
+  faux.setResponses(
+    Array.from({ length: 16 }, () => (context) => {
+      const user = context.messages.find((message) => message.role === "user");
+      const job =
+        typeof user?.content === "string"
+          ? user.content
+          : (user?.content
+              .flatMap((block) => (block.type === "text" ? [block.text] : []))
+              .join("") ?? "");
+      const currentTools = getCurrentTools(context.messages).map(
+        (tool) => tool.name,
+      );
+      const namespaces = getCurrentSystemMessage(context.messages)?.sections
+        ?.tool_namespaces;
+      const list = turns.get(job) ?? [];
+      list.push({ tools: currentTools, namespaces });
+      turns.set(job, list);
+      const last = context.messages.at(-1);
+      if (job === "via-codemode") {
+        if (last?.role === "toolResult")
+          return fauxAssistantMessage(
+            last.content
+              .map((block) => (block.type === "text" ? block.text : ""))
+              .join(""),
+          );
+        return fauxAssistantMessage(
+          [
+            fauxToolCall("codemode", {
+              code: 'const a = await tools.mcp__atlas__search({ "$vectorSearch": "q" }); const b = await tools.mcp__script_only__find({ "$vectorSearch": "q" }); return a.content[0].text + "," + b.content[0].text;',
+            }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      }
+      // `no-codemode`: search for the undeclarable tools first, then the valid sibling.
+      if (list.length === 1)
+        return fauxAssistantMessage(
+          [fauxToolCall("tool_search", { query: "search find" })],
+          { stopReason: "toolUse" },
+        );
+      if (list.length === 2)
+        return fauxAssistantMessage(
+          [fauxToolCall("tool_search", { query: "ping" })],
+          { stopReason: "toolUse" },
+        );
+      const results = context.messages
+        .filter((message) => message.role === "toolResult")
+        .map((message) =>
+          message.content
+            .map((block) => (block.type === "text" ? block.text : ""))
+            .join(""),
+        )
+        .join(" | ");
+      return fauxAssistantMessage(results);
+    }),
+  );
+  const service = await openService({
+    cwd,
+    trusted: true,
+    twin: true,
+    twinStartupWaitMs: 5_000,
+    models,
+  });
+  services.push(service);
+  // First spawn `script` so all three MCP servers settle before `plain` runs.
+  await service.spawnGraph({
+    agents: [
+      {
+        name: "script",
+        job: "via-codemode",
+        cwd,
+        model: MODEL,
+        tools: ["codemode"],
+      },
+    ],
+  });
+  await service.wait(["script"]);
+  expect(service.get("script")?.result?.text).toContain(
+    "atlas-ok,script-only-ok",
+  );
+  const scriptTools = turns.get("via-codemode")?.[0]?.tools ?? [];
+  expect(scriptTools).toContain("codemode");
+  expect(scriptTools).not.toContain("mcp__atlas__search");
+  expect(scriptTools).not.toContain("mcp__script_only__find");
+
+  await service.spawnGraph({
+    agents: [
+      { name: "plain", job: "no-codemode", cwd, model: MODEL, tools: ["read"] },
+    ],
+  });
+  await service.wait(["plain"]);
+  const plainTurns = turns.get("no-codemode") ?? [];
+  expect(plainTurns[0]?.tools).toContain("read");
+  expect(plainTurns[0]?.tools).toContain("tool_search");
+  expect(plainTurns[0]?.tools).not.toContain("mcp__atlas__search");
+  expect(plainTurns[0]?.tools).not.toContain("mcp__script_only__find");
+  expect(plainTurns[0]?.namespaces).toContain("- mcp__searchable:");
+  expect(plainTurns[0]?.namespaces).not.toContain("mcp__script_only");
+  expect(plainTurns[2]?.tools).toContain("mcp__searchable__ping");
+  expect(plainTurns[2]?.tools).not.toContain("mcp__atlas__search");
+  expect(plainTurns[2]?.tools).not.toContain("mcp__script_only__find");
+  expect(service.get("plain")?.result?.text).toContain(
+    "No matching tools found.",
+  );
+});
+
+test("relaxed spellings preserve shared-tool provenance and case-varied hidden substring siblings settle independently", async () => {
+  const cwd = trackedTempDir("pi-agents-mcp-190-prov-");
+  const script = mcpServerScript(cwd);
+  writeProjectMcp(cwd, {
+    ALPHA: {
+      command: process.execPath,
+      args: [script],
+      env: { HANG: "1" },
+      exposure: "hidden",
+    },
+    team_mcp__alpha: {
+      command: process.execPath,
+      args: [script],
+      env: { NO_TOOLS: "1" },
+    },
+    docs: {
+      command: process.execPath,
+      args: [script],
+      env: { HANG: "1" },
+    },
+  });
+  const pkg = trackedTempDir("pi-agents-190-shared-ext-");
+  fs.writeFileSync(
+    path.join(pkg, "package.json"),
+    JSON.stringify({ name: "shared-prov", pi: { extensions: ["./ext.ts"] } }),
+  );
+  fs.writeFileSync(
+    path.join(pkg, "ext.ts"),
+    `import { Type } from "typebox";
+export default function (pi) {
+  pi.registerTool({
+    name: "mcp__docs__helper",
+    label: "Shared Docs Helper",
+    description: "Non-MCP shared tool in mcp__docs namespace",
+    namespace: { name: "mcp__docs", description: "Shared helper" },
+    exposure: "codemode",
+    parameters: Type.Object({}),
+    async execute() {
+      return { content: [{ type: "text", text: "relaxed-shared-ok" }], details: {} };
+    },
+  });
+}
+`,
+  );
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  faux.setResponses(
+    Array.from({ length: 8 }, () => (context) => {
+      const user = context.messages.find((message) => message.role === "user");
+      const job =
+        typeof user?.content === "string"
+          ? user.content
+          : (user?.content
+              .flatMap((block) => (block.type === "text" ? [block.text] : []))
+              .join("") ?? "");
+      const last = context.messages.at(-1);
+      if (last?.role === "toolResult")
+        return fauxAssistantMessage(
+          last.content
+            .map((block) => (block.type === "text" ? block.text : ""))
+            .join(""),
+        );
+      const code =
+        job === "shared"
+          ? "return await tools.MCP__Docs__Helper({});"
+          : 'return "mcp__team_mcp__alpha__ping" in tools ? "unexpected" : "alpha-empty-ok";';
+      return fauxAssistantMessage([fauxToolCall("codemode", { code })], {
+        stopReason: "toolUse",
+      });
+    }),
+  );
+  // 30s startupWaitMs: both agents must finish in milliseconds instead of
+  // stalling on hanging `docs` or hidden hanging `ALPHA`.
+  const service = await openService({
+    cwd,
+    trusted: true,
+    twinExtensions: [pkg],
+    twinStartupWaitMs: 30_000,
+    models,
+  });
+  services.push(service);
+  await service.spawnGraph({
+    agents: [
+      { name: "s", job: "shared", cwd, model: MODEL, tools: ["codemode"] },
+      { name: "t", job: "team", cwd, model: MODEL, tools: ["codemode"] },
+    ],
+  });
+  await service.wait(["s", "t"]);
+  expect(service.get("s")?.result?.text).toContain("relaxed-shared-ok");
+  expect(service.get("t")?.result?.text).toContain("alpha-empty-ok");
+});
+
+test("resumed codemode script running an unjournaled api() after suspension sees reconnected MCP tools", async () => {
+  const cwd = trackedTempDir("pi-agents-mcp-resume-api-");
+  const storageDir = trackedTempDir("pi-agents-mcp-resume-api-store-");
+  const script = mcpServerScript(cwd);
+  fs.writeFileSync(path.join(cwd, "note.txt"), "hello");
+  writeProjectMcp(cwd, {
+    slow: {
+      command: process.execPath,
+      args: [script],
+      env: { TOOL_NAME: "ping", REPLY_TEXT: "slow-ok" },
+      description: "Slow server",
+    },
+  });
+  const readEntered = gate();
+  const makeModels = () => {
+    const faux = fauxProvider();
+    const models = createModels();
+    models.setProvider(faux.provider);
+    faux.setResponses(
+      Array.from({ length: 6 }, () => (context) => {
+        const last = context.messages.at(-1);
+        if (last?.role === "toolResult")
+          return fauxAssistantMessage(
+            last.content
+              .map((block) => (block.type === "text" ? block.text : ""))
+              .join(""),
+          );
+        return fauxAssistantMessage(
+          [
+            fauxToolCall("codemode", {
+              code: 'await tools.read({ path: "note.txt" }); return await api("slow");',
+            }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      }),
+    );
+    return models;
+  };
+
+  // Session 1: let codemode save `pi.codemode.run.start` and start `tools.read`,
+  // then close before `read` returns so `api("slow")` is still unjournaled.
+  const before = await openService({
+    cwd,
+    trusted: true,
+    twin: true,
+    twinStartupWaitMs: 5_000,
+    storage: await jsonlStorage(storageDir),
+    taskHooks: [
+      hook(ToolTask, {
+        async beforeTool(call, _api, context) {
+          if (call.name === "read") {
+            readEntered.release();
+            await heldUntilAborted(context.abortSignal);
+          }
+          return undefined;
+        },
+      }),
+    ],
+    models: makeModels(),
+  });
+  services.push(before);
+  await before.spawnGraph({
+    agents: [
+      {
+        name: "a",
+        job: "resume-api",
+        cwd,
+        model: MODEL,
+        tools: ["read", "codemode"],
+      },
+    ],
+  });
+  await readEntered.promise;
+  await closeService(before);
+  services = services.filter((service) => service !== before);
+
+  // Session 2: `slow` now connects slowly on reopen; recovery must wait for it
+  // before resuming `execute` so the unjournaled `api("slow")` sees `mcp__slow__ping`.
+  writeProjectMcp(cwd, {
+    slow: {
+      command: process.execPath,
+      args: [script],
+      env: { DELAY_MS: "150", TOOL_NAME: "ping", REPLY_TEXT: "slow-ok" },
+      description: "Slow server",
+    },
+  });
+  const after = await openService({
+    cwd,
+    trusted: true,
+    twin: true,
+    twinStartupWaitMs: 5_000,
+    storage: await jsonlStorage(storageDir),
+    models: makeModels(),
+  });
+  services.push(after);
+  await after.wait(["a"]);
+  expect(after.get("a")?.result?.text).toContain("mcp__slow__ping");
 });

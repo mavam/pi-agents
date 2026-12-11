@@ -1,0 +1,10 @@
+created: 2026-12-11
+title: Pi 1.9.0 and agent tracing hooks
+intro: >-
+  This release upgrades pi-agents to Pi 1.9.0 with compact codemode discovery, minimal
+  prompt updates, and safer tool schema handling. It also adds observer hooks so extensions
+  can trace agent spawns, model responses, and tool calls without affecting agent
+  behavior.
+source:
+  mode: sync-stable-queue
+  previous_stable: v0.46.0

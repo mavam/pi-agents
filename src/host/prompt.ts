@@ -1,9 +1,10 @@
 /**
  * The system prompt of agents: Pi's sections (preamble, tools, rules, project
- * context, skills, working directory) adapted for delegated work. The
+ * context, skills, model, working directory) adapted for delegated work. The
  * profile body arrives separately as the agent's `instructions`.
  */
 
+import type { Models } from "@earendil-works/pi-ai";
 import {
   formatSkillsForPrompt,
   getAgentDir,
@@ -40,6 +41,8 @@ export interface PromptOptions {
   trusted: () => boolean;
   /** The skills of a directory under the given trust. */
   skills: SkillSource;
+  /** Look up the current agent model in the harness's catalog. */
+  models?: Pick<Models, "getModel">;
   /**
    * Prompt snippet and guidelines for a resolved tool registration that owns
    * its own prompt contribution, such as a tool twin proxy. Returning a
@@ -196,6 +199,16 @@ export function createPromptExtension(options: PromptOptions): Extension {
           .catch(() => []);
         if (skills.length === 0) return undefined;
         return formatSkillsForPrompt(skills, reader).trim() || undefined;
+      }),
+      section("model", ({ agent }) => {
+        if (!agent.model) return undefined;
+        const { provider, modelId: id } = agent.model;
+        const name = options.models?.getModel(provider, id)?.name ?? id;
+        const details =
+          name === id
+            ? `provider: ${provider}`
+            : `id: ${id}, provider: ${provider}`;
+        return `You are powered by the model ${name} (${details}).`;
       }),
       section("cwd", (input) => cwdOf(input).replace(/\\/g, "/")),
     ],

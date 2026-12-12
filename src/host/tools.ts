@@ -24,6 +24,7 @@ import {
   type Extension,
   type JsonObject,
   NestedCallDoc,
+  type NestedCallOptions,
   type PromptSection,
   type ToolExecutionApi,
   type ToolRegistration,
@@ -239,28 +240,27 @@ export function createToolsExtension(
           name: string,
           toolArgs: JsonObject,
           callContext: Context,
-          callOptions?: {
-            readonly key?: string;
-            readonly progress?: boolean;
-            readonly wait?: boolean;
-          },
+          callOptions?: NestedCallOptions,
         ) => {
-          const key = callOptions?.key;
-          const existing =
-            key !== undefined
-              ? await api.snapshot(NestedCallDoc, api.taskId, key, callContext)
-              : undefined;
-          // Skip waiting when reattaching to an already-recorded keyed call
-          // (settled or admitted before a restart), so durable results return
-          // immediately even if the server now hangs.
-          if (existing?.taskId === undefined)
-            await beforeNestedTool(name, callContext.abortSignal);
-          return api.executeTool(
-            name,
-            toolArgs,
-            callContext,
-            callOptions as never,
-          );
+          // A pending namespace belongs to the nested task: let it park and
+          // resolve the actual tool name as soon as the registry changes.
+          if (callOptions?.namespace === undefined) {
+            const key = callOptions?.key;
+            const existing =
+              key === undefined
+                ? undefined
+                : await api.snapshot(
+                    NestedCallDoc,
+                    api.taskId,
+                    key,
+                    callContext,
+                  );
+            // Reattach to a recorded call even if its server now hangs.
+            if (existing?.taskId === undefined)
+              await beforeNestedTool(name, callContext.abortSignal);
+          }
+          // Forward the options unchanged, including either overload's `wait`.
+          return api.executeTool(name, toolArgs, callContext, callOptions);
         }) as ToolExecutionApi["executeTool"];
         return tool.execute(args, { ...api, executeTool }, context);
       },

@@ -33,7 +33,9 @@ function skill(dir: string, name: string, frontmatter = ""): void {
 
 /** A service whose model records each system prompt it receives. */
 async function open(trusted: boolean) {
-  const faux = fauxProvider();
+  const faux = fauxProvider({
+    models: [{ id: MODEL.modelId, name: "Faux Model" }, { id: "plain" }],
+  });
   const models = createModels();
   models.setProvider(faux.provider);
   const prompts: string[] = [];
@@ -66,6 +68,28 @@ describe("agent prompt", () => {
   );
   const cwd = tempDir("pi-agents-prompt-");
   skill(path.join(cwd, ".pi", "skills"), "project-only");
+
+  test("names each agent's model right before its working directory", async () => {
+    const { service, prompts } = await open(false);
+    await service.spawnGraph({
+      agents: [MODEL.modelId, "plain"].map((modelId) => ({
+        name: modelId,
+        job: "x",
+        cwd,
+        model: { ...MODEL, modelId },
+      })),
+    });
+    await until(() => prompts.length === 2);
+    for (const model of [
+      "Faux Model (id: faux-1, provider: faux)",
+      "plain (provider: faux)",
+    ])
+      expect(prompts).toContainEqual(
+        expect.stringContaining(
+          `<model>\nYou are powered by the model ${model}.\n</model>\n<cwd>`,
+        ),
+      );
+  });
 
   test("agents see the user's skill catalog, even in untrusted projects", async () => {
     const { service, prompts } = await open(false);

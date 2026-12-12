@@ -288,7 +288,11 @@ export class SessionHost {
           this.hooks,
           lifecycle.signal,
         ),
-        prompt: { trusted: () => this.trusted, skills: this.skills.get },
+        prompt: {
+          trusted: () => this.trusted,
+          skills: this.skills.get,
+          models,
+        },
         resolveHelper: (request, defaults) => {
           const current = this.ctx;
           if (!current) throw new AgentError("Pi isn't ready for helpers yet");

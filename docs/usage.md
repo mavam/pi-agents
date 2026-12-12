@@ -73,16 +73,18 @@ Every agent also gets the tools of your MCP servers and of the extensions
 you [share with agents](./configuration.md#extension-tools), such as
 Webfox's web search, whatever its tool allowlist says. MCP tools work as in
 Pi: unless a server declares them directly, agents with `codemode` call
-them from scripts, see each server listed with its description, and find
-its tools with `api()`, and agents without it load the ones they need with
-`tool_search` (tools whose parameter names providers reject are only
-reachable from `codemode` scripts). Direct shared tools contribute
-their prompt snippets and guidelines to agents' system prompts, and deferred
-ones do so once loaded. Agents use the servers in your
-`mcp.json` with your sign-ins; servers that other extensions register stay
-with your session. Tools of extensions you don't share stay with your
-session too. Agents started before you updated pi-agents keep the tools
-they had.
+them from scripts and find them with `api()`. The prompt lists each server
+with its description and marks it as connecting while its tools are still
+on the way. A script can already call a tool by name, such as
+`tools.mcp.docs.search({ query: "setup" })`. The call waits for the tool
+to arrive. Agents without `codemode` load tools with `tool_search` (tools
+whose parameter names providers reject are only reachable from scripts).
+
+Direct shared tools contribute their prompt snippets and guidelines to
+agents' system prompts, and deferred ones do so once loaded. Agents use the
+servers in your `mcp.json` with your sign-ins. Servers that other extensions
+register stay with your session, as do tools of extensions you don't share.
+Agents started before you updated pi-agents keep the tools they had.
 
 `read` supports images. Images that other tools return, such as an MCP
 server's screenshots or a script's `image()`, are scaled to fit the agent's

@@ -274,17 +274,19 @@ turns, agents use those instead.
 Each namespace of tools, such as an MCP server, is a group of its own, as
 in Pi: scripts see it listed with its description, `api()` returns its tools
 and short instructions, and `describeNamespace()` returns its full
-instructions. Configured MCP namespaces
-are declared right away while their servers connect in the background, so
-agents see them on their first turn without stalling startup on slow or
-unreachable servers. Only calls that actually reach a connecting server wait for it, as in Pi
-(discovery calls such as `api()` wait for all connecting servers, and
-recovery waits for servers needed by unfinished tool calls — or up to the
-startup budget for pending servers when a `codemode` call was interrupted
-before saving its initial tool catalog or invokes a live discovery global),
-while servers with `direct` tools are waited for once before agents start
-work. Namespaces
-that appear or disappear later still update every agent's selection.
+instructions. The twin declares configured MCP namespaces as pending on
+the first turn. If a script calls a tool before it arrives, pi-durable
+can wait for that tool inside the call, even when the script computes its
+name. The twin clears the pending flag once the server connects or fails.
+Namespaces that appear or disappear later still update every agent's
+selection.
+
+Discovery calls such as `api()` and MCP resource tools need the catalog
+rather than a single tool. They wait for connecting servers up to the
+startup budget. Recovery also waits for servers needed by unfinished calls,
+including scripts interrupted before saving their catalog or using live
+discovery. Agents wait once for servers with `direct` tools before starting
+work.
 
 The twin is separate from the user's session: it connects to the servers
 again and never shares the user's conversation, UI, or session-only
@@ -306,10 +308,10 @@ after a crash unless its author marks it as read-only or idempotent.
 ## Model requests
 
 Agents share the parent's models, so logins and providers that extensions
-registered work for them too. Pi adds how its requests identify themselves
-per request, outside the models, so agents set the same identity for every
-request they make, including compaction and scripts' model calls: Pi's
-`User-Agent`, and attribution to Pi.
+registered work for them too. Each agent's system prompt names its own
+model and provider, which can differ from the parent's. Pi sets the client
+identity per request, outside the models. Agents use Pi's `User-Agent` and
+attribution on every request, including compaction and scripts' model calls.
 
 ## Recovery
 

@@ -13,6 +13,7 @@
  */
 
 import type { JsonValue } from "@earendil-works/chord/json";
+import { pendingNamespaceOf } from "@earendil-works/pi-codemode/names";
 import {
   defineExtension,
   defineTool,
@@ -60,8 +61,8 @@ const CODEMODE_DISCOVERY_PATTERNS =
   /\b(api\s*\(|(searchTools|describeNamespace|describeTool)\b)/;
 
 /**
- * Script globals and MCP resource tools that enumerate or reach any MCP
- * server, matching Pi's codemode and MCP extensions.
+ * Discovery globals use the script's catalog without waiting for pending
+ * namespaces. MCP resource tools also need a snapshot of connected servers.
  */
 const CODEMODE_ALL_PATTERNS =
   /\b(api\s*\(|(searchTools|describeNamespace|describeTool|ALL_TOOLS|list_mcp_resources|list_mcp_resource_templates|read_mcp_resource)\b)/;
@@ -88,8 +89,8 @@ export function usesCodemodeDiscovery(args: unknown): boolean {
 }
 
 /**
- * Which MCP servers a tool call may reach, matching Pi's `reachesTools`
- * semantics: `undefined` when the call touches no MCP server.
+ * Which MCP servers a tool call may reach. Keep the startup gate for script
+ * lookups and spellings like `mcpdocsping` that need an existing catalog.
  */
 export function reachForToolCall(
   name: string,
@@ -443,8 +444,8 @@ export class TwinTools {
 
   /**
    * Wait lazily for connecting MCP servers needed by a nested `codemode` tool
-   * call (for example a dynamically computed MCP or resource tool call during
-   * replay) and sync them before the nested `pi.tool` task is admitted.
+   * call from a saved catalog or an MCP resource tool. Calls with a pending
+   * namespace bypass this gate: pi-durable waits inside the nested task.
    */
   async prepareNestedTool(name: string, signal?: AbortSignal): Promise<void> {
     const twin = this.twin;
@@ -469,10 +470,23 @@ export class TwinTools {
   ): { readonly sleep: { readonly until: number } } | undefined {
     const twin = this.twin;
     if (!twin) return undefined;
-    const reach = reachForToolCall(call.name, call.arguments);
+    let reach = reachForToolCall(call.name, call.arguments);
     if (reach === undefined || twin.matchedServers(reach).length === 0)
       return undefined;
     this.sync();
+    if (call.name === CODEMODE_TOOL_NAME && typeof reach !== "string") {
+      // Let the script start: a qualified member can wait at the call site.
+      // Keep catalog probes (`"name" in tools`) and unsegmented aliases.
+      const pending = this.namespaced.flatMap(({ namespace }) =>
+        namespace?.pending ? [namespace.name.toLowerCase()] : [],
+      );
+      reach = reach.filter((word) => {
+        const name = extractToolCandidate(word);
+        return (
+          name === word || !pendingNamespaceOf(name.toLowerCase(), pending)
+        );
+      });
+    }
     const deadline = twin.pendingDeadline(reach);
     if (deadline !== undefined)
       return { sleep: { until: Math.max(deadline, api.now() + 1) } };
@@ -543,6 +557,9 @@ export class TwinTools {
         namespace: {
           name: server.namespace,
           description: server.description,
+          ...(twin && !twin.isServerSettled(server.namespace)
+            ? { pending: true }
+            : {}),
         },
         tools: [],
       });
@@ -571,13 +588,11 @@ export class TwinTools {
         const group = groups.get(namespace.name);
         if (group) {
           group.namespace = {
-            name: namespace.name,
+            ...group.namespace,
             description: namespace.description || group.namespace.description,
             ...(namespace.instructions
               ? { instructions: namespace.instructions }
-              : group.namespace.instructions
-                ? { instructions: group.namespace.instructions }
-                : {}),
+              : {}),
           };
           group.tools.push(registration);
         } else {

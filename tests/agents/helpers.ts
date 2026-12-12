@@ -289,6 +289,7 @@ export function testExtensions(
     prompt: {
       trusted: () => options.trusted ?? false,
       skills: options.skills ?? (async () => []),
+      models: options.models,
     },
     resolveHelper: inheritHelper,
     hooks: [
@@ -321,10 +322,11 @@ export async function openService(
   options: HostOptions = {},
 ): Promise<AgentService> {
   const lifecycle = new AbortController();
-  const extensions = testExtensions(options, lifecycle.signal);
+  const models = options.models ?? createFaux().models;
+  const extensions = testExtensions({ ...options, models }, lifecycle.signal);
   const harness = await openAgentHarness({
     storage: options.storage ?? new MemoryStorage(),
-    models: options.models ?? createFaux().models,
+    models,
     identity: { attribution: null },
     cwd: options.cwd ?? process.cwd(),
     extensions,

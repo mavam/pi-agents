@@ -11,8 +11,9 @@ import {
   getCurrentSystemMessage,
   getCurrentTools,
 } from "@earendil-works/pi-ai/utils/transcript";
-import { hook, ToolTask } from "@earendil-works/pi-durable";
+import { hook, ToolTask, type ToolTaskInput } from "@earendil-works/pi-durable";
 import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
+import { CONTEXT } from "../../src/agents/context.js";
 import type { AgentService } from "../../src/agents/service.js";
 import { AgentService as AgentServiceClass } from "../../src/agents/service.js";
 import { openAgentHarness } from "../../src/host/harness.js";
@@ -965,16 +966,16 @@ test("a hanging MCP server does not block harness open or unrelated calls, shows
   await service.wait(["a", "b"]);
   expect(service.get("a")?.result?.text).toContain("no-mcp-needed");
   expect(service.get("b")?.result?.text).toBe("answered");
-  expect(prompts.get("run-codemode")).toContain(
-    "- mcp__hanging: Hanging MCP server",
+  expect(prompts.get("run-codemode")).toMatch(
+    /- mcp__hanging \(connecting[^)]*\): Hanging MCP server/,
   );
-  expect(prompts.get("run-codemode")).toContain(
-    "- mcp__kept: Kept global server",
+  expect(prompts.get("run-codemode")).toMatch(
+    /- mcp__kept \(connecting[^)]*\): Kept global server/,
   );
   expect(prompts.get("run-codemode")).not.toContain("mcp__invalid_url");
   expect(prompts.get("run-codemode")).not.toContain("mcp__invalid_protocol");
-  expect(prompts.get("run-codemode")).toContain(
-    "- mcp__stateless_protocol: Stateless MCP server",
+  expect(prompts.get("run-codemode")).toMatch(
+    /- mcp__stateless_protocol \(connecting[^)]*\): Stateless MCP server/,
   );
   expect(prompts.get("no-codemode")).toContain(
     "- mcp__hanging: Hanging MCP server",
@@ -3055,7 +3056,7 @@ export default function (pi) {
   }
 });
 
-test("codemode waits on cold startup for dotted, globalThis, relaxed, resource-alias, and api() MCP calls", async () => {
+test("codemode waits on cold startup for literal and computed MCP calls, resources, and discovery", async () => {
   const cwd = trackedTempDir("pi-agents-mcp-190-reach-");
   const script = mcpServerScript(cwd);
   const initHold = path.join(cwd, "docs.hold");
@@ -3079,6 +3080,8 @@ test("codemode waits on cold startup for dotted, globalThis, relaxed, resource-a
   const prompts = new Map<string, string>();
   const scripts: Record<string, string> = {
     dotted: "return (await tools.mcp.docs.ping({})).content[0].text;",
+    computed:
+      'return (await tools[["mcp", "docs", "Pi_ng"].join("__")]({})).content[0].text;',
     global:
       "return (await globalThis.tools.mcp__docs__ping({})).content[0].text;",
     cased: "return (await tools.MCP__Docs__Ping({})).content[0].text;",
@@ -3146,18 +3149,40 @@ test("codemode waits on cold startup for dotted, globalThis, relaxed, resource-a
       tools: ["codemode"],
     })),
   });
-  // Release the server only after every agent's codemode call entered `beforeTool`
-  // while `docs` was still connecting, guaranteeing every cold reach path parked.
   await allEntered.promise;
+  // Both literal and computed names must park inside the nested task, not
+  // hold the whole script until the server registers its tool.
+  const host = hostOf(service);
+  await until(async () => {
+    const { tasks } = await host.harness.harness.inspect(CONTEXT);
+    const parked = tasks.flatMap(({ record, state }) => {
+      const input = record.input as ToolTaskInput;
+      return state.kind === "sleeping" &&
+        input?.kind === "nested" &&
+        input.namespace === "mcp__docs"
+        ? [input.call.name]
+        : [];
+    });
+    return (
+      parked.includes("mcp__docs__ping") && parked.includes("mcp__docs__Pi_ng")
+    );
+  });
   fs.rmSync(initHold, { force: true });
   await service.wait(names);
   expect(service.get("dotted")?.result?.text).toContain("docs-190");
+  expect(service.get("computed")?.result?.text).toContain("docs-190");
   expect(service.get("global")?.result?.text).toContain("docs-190");
   expect(service.get("cased")?.result?.text).toContain("docs-190");
   expect(service.get("compact")?.result?.text).toContain("docs-190");
   expect(service.get("lookup")?.result?.text).toContain("mcp__docs__ping");
   expect(service.get("resources")?.result?.text).toContain("test://doc");
-  expect(prompts.get("dotted")).toContain("- mcp__docs: Docs server");
+  expect(prompts.get("dotted")).toMatch(
+    /- mcp__docs \(connecting[^)]*\): Docs server/,
+  );
+  const docs = host.extensions.twin
+    .extensions()
+    .find(({ namespace }) => namespace?.name === "mcp__docs");
+  expect(docs?.namespace?.pending).not.toBe(true);
 });
 
 test("undeclarable MCP tools move to codemode, stay out of tool_search, and settled script-only servers leave tool_namespaces", async () => {

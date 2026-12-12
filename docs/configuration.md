@@ -44,13 +44,14 @@ listed packages, which must be installed in Pi, and uses your `mcp.json`
 files and MCP sign-ins. As in Pi, a project's `.pi/mcp.json`, its
 `piAgents` settings, and packages installed in it count only when you trust
 the project. MCP servers connect in the background without stalling startup:
-configured namespaces appear on an agent's first turn, and calls wait up to
-ten seconds only for the connecting server they reach (or for servers with
-`direct` tools before the first agent runs, for servers needed by resumed
-MCP tool calls, and for pending servers when a resumed `codemode` call was
-interrupted before saving its initial tool catalog); servers that take
-longer reach agents once they do. Pi's terminal doesn't wait for that when you resume a session with
-agents: they open in the background and show in the panel once they did.
+configured namespaces appear on an agent's first turn. The startup wait
+for `direct` tools, discovery, resource tools, and servers needed by resumed
+calls is at most ten seconds. A `codemode` script that calls a tool by name
+while its namespace is still connecting can wait up to a minute for the
+tool, even if the script computed its name. Servers that take longer still
+become available once they connect. When you resume a session, Pi's
+terminal doesn't wait for agents: they open in the background.
+
 A shared extension tool with the same name as a built-in tool (such as
 `read` or `grep`) replaces that built-in when the agent's `tools` allowlist
 includes it and stays excluded when the allowlist omits it; tools with new

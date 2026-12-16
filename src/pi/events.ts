@@ -30,6 +30,8 @@ export type AgentsStateSnapshot = Readonly<{
   sequence: number;
   type: "snapshot" | "stopped";
   agents: readonly AgentLifecycleInfo[];
+  /** Set while the attach view holds back a result due to the parent. */
+  heldResult?: true;
 }>;
 
 /**
@@ -46,11 +48,13 @@ export class AgentStatePublisher {
   private readonly unsubscribe: () => void;
 
   /**
-   * Register snapshot requests on the bus and read agents from the host.
+   * Register snapshot requests on the bus and read agents, and whether the
+   * attach view holds a result back, from the host.
    */
   constructor(
     private readonly events: EventBus,
     private readonly agents: () => readonly AgentLifecycleInfo[],
+    private readonly heldResult: () => boolean = () => false,
   ) {
     this.unsubscribe = events.on(AGENTS_STATE_REQUEST_EVENT, (request) => {
       if (
@@ -79,8 +83,8 @@ export class AgentStatePublisher {
   }
 
   /**
-   * Publish changed lifecycle fields, or force a snapshot for a requester.
-   * @param force Whether to publish even when lifecycle state is unchanged.
+   * Publish changed state, or force a snapshot for a requester.
+   * @param force Whether to publish even when the state is unchanged.
    */
   update(force = false): void {
     if (this.disposed || !this.sessionId || !this.instanceId) return;
@@ -91,10 +95,11 @@ export class AgentStatePublisher {
       .sort((left, right) =>
         left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
       );
-    const fingerprint = JSON.stringify(agents);
+    const heldResult = this.heldResult();
+    const fingerprint = JSON.stringify({ agents, heldResult });
     if (!force && fingerprint === this.lastFingerprint) return;
     this.lastFingerprint = fingerprint;
-    this.publish(Object.freeze(agents));
+    this.publish(Object.freeze(agents), heldResult);
   }
 
   /**
@@ -132,7 +137,10 @@ export class AgentStatePublisher {
     this.stop();
   }
 
-  private publish(agents: readonly AgentLifecycleInfo[]): void {
+  private publish(
+    agents: readonly AgentLifecycleInfo[],
+    heldResult: boolean,
+  ): void {
     if (!this.sessionId || !this.instanceId) return;
     this.events.emit(
       AGENTS_STATE_EVENT,
@@ -143,6 +151,7 @@ export class AgentStatePublisher {
         sequence: ++this.sequence,
         type: "snapshot",
         agents,
+        ...(heldResult ? { heldResult } : {}),
       } satisfies AgentsStateSnapshot),
     );
   }

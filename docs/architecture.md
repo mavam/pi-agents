@@ -105,6 +105,7 @@ type AgentsStateSnapshot = {
       | "skipped";
     closed: boolean;
   }[];
+  heldResult?: true;
 };
 ```
 
@@ -114,9 +115,14 @@ are working again, including graph nodes and spawned agents. It does not
 include prompts, results, tool arguments, or other private conversation data.
 The payload, agent array, and entries are detached, frozen objects.
 
+`heldResult` is present while the attach view is open and a result due to the
+parent waits for it to close. It is absent otherwise, also while a result
+only waits for the parent to become idle.
+
 The initial snapshot follows session restoration, including when no agents
-exist. Further snapshots publish when membership, name, state, or closed
-status changes; streaming progress alone does not produce events.
+exist. Further snapshots publish when membership, name, state, closed
+status, or `heldResult` changes; streaming progress alone does not produce
+events.
 
 `instanceId` identifies one publisher/session lifetime and changes on reload
 or replacement. `sequence` increases within that instance, starting at one;
@@ -145,6 +151,7 @@ is active **or** any child's state is `working` or `waiting`. A graph
 node's `waiting` state means its work is still pending on its inputs, which
 can outlast every `working` child, for example while stored work resumes.
 It does not mean waiting for the user, so it must not be interpreted as a
-blocked user dialog. pi-agents already applies this rule to Pi's own
-terminal status in interactive mode, so terminals that read it need no
-integration.
+blocked user dialog. `heldResult` does mean waiting for the user: the parent
+gets the result only once they close the attach view. pi-agents already
+applies the working rule to Pi's own terminal status in interactive mode, so
+terminals that read it need no integration.

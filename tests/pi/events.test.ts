@@ -233,6 +233,41 @@ describe("child-agent lifecycle protocol", () => {
     }
   });
 
+  test("reports a result held back by the attach view until it closes", async () => {
+    const { models, release } = createGatedFaux();
+    const service = await openService({ models });
+    const events = createEventBus();
+    const snapshots: AgentsStateSnapshot[] = [];
+    events.on(AGENTS_STATE_EVENT, (value) => {
+      snapshots.push(value as AgentsStateSnapshot);
+    });
+    let attached = true;
+    const publisher = new AgentStatePublisher(
+      events,
+      () => service.list(),
+      () => attached && service.pendingDeliveries().length > 0,
+    );
+    const unsubscribe = service.subscribe(() => publisher.update());
+    try {
+      publisher.start("session");
+      await service.spawnGraph({
+        agents: [{ name: "a", job: "hold a", cwd: ".", model: MODEL }],
+      });
+      expect(snapshots.some((snapshot) => "heldResult" in snapshot)).toBe(
+        false,
+      );
+      release();
+      await until(() => snapshots.at(-1)?.heldResult === true);
+      attached = false;
+      publisher.update();
+      expect(snapshots.at(-1)).not.toHaveProperty("heldResult");
+    } finally {
+      publisher.dispose();
+      unsubscribe();
+      await closeService(service);
+    }
+  });
+
   test("real service transitions retain activity until the last child ends", async () => {
     const { models, release } = createGatedFaux();
     const service = await openService({ models });

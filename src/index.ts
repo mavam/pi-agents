@@ -55,12 +55,15 @@ export default function agentExtension(pi: ExtensionAPI): void {
     events: pi.events,
     appendUsage: (record) => pi.appendUsage(record),
   });
+  const panel = new AgentPanel(host);
+  const focus = new FocusController(host, panel);
   const state = new AgentStatePublisher(
     pi.events,
     () => host.current()?.list() ?? [],
+    () =>
+      focus.isPaneOpen() &&
+      (host.current()?.pendingDeliveries().length ?? 0) > 0,
   );
-  const panel = new AgentPanel(host);
-  const focus = new FocusController(host, panel);
   const transcript = new MessageTranscript(pi);
   const usage = new UsageRecorder(pi, (problem, ctx) =>
     notify(ctx, `pi-agents: ${problem}`),
@@ -91,7 +94,9 @@ export default function agentExtension(pi: ExtensionAPI): void {
   panel.onAttach = (agentId) => focus.attachTo(agentId);
   // While the user is attached to an agent, nothing wakes the parent.
   parent.setBlocked(() => focus.isPaneOpen());
+  focus.onPaneOpened = () => state.update();
   focus.onPaneClosed = (ctx) => {
+    state.update();
     parent.setContext(ctx);
     parent.notify();
   };

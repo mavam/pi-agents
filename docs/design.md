@@ -364,6 +364,10 @@ older ones as the user scrolls up, so attaching costs the same however
 long the agent worked. It shows the whole history, with compactions and new
 contexts as markers, like Pi's own transcript.
 
+Nothing wakes the parent while the attach view is open, so a finished
+result can wait there with every agent idle. State snapshots say so,
+because to other extensions the session would otherwise look done.
+
 ## Deferred
 
 - Composition beyond graphs: result schemas, loops, conditions, races, and

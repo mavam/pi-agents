@@ -87,6 +87,8 @@ export class FocusController {
         options: { message?: string; agent?: string },
       ) => void)
     | undefined;
+  /** Invoked when the attach view opens, which holds results back. */
+  onPaneOpened: (() => void) | undefined;
   /** Invoked after the attach view closes (deliver held results, etc.). */
   onPaneClosed: ((ctx: ExtensionContext) => void) | undefined;
   /** Some terminal stacks hand the same chunk to listeners twice. */
@@ -173,6 +175,7 @@ export class FocusController {
     this.panel.setFocused(false);
     this.panel.setSuppressed(true);
     this.paneOpen = true;
+    this.onPaneOpened?.();
     void openAgentPane(ctx, service, agentId)
       .catch((error) => notify(ctx, errorText(error), "error"))
       .finally(() => {

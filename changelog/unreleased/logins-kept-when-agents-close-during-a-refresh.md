@@ -3,6 +3,8 @@ title: Logins kept when agents close during a refresh
 type: bugfix
 authors:
   - mavam
+prs:
+  - 146
 created: 2026-12-26T07:32:50.862255Z
 ---
 

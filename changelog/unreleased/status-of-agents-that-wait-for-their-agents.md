@@ -3,6 +3,8 @@ title: Status of agents that wait for their agents
 type: bugfix
 authors:
   - mavam
+prs:
+  - 146
 created: 2026-12-26T07:32:51.673549Z
 ---
 

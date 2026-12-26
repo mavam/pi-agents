@@ -242,7 +242,7 @@ Entries before `2026-12-21` call Roam by its earlier names, `p3` and `p4`.
 
 ### 2026-12-25 — Pi `1.11.0` and `1.12.0` (`v1.11.0` at `968e93846b` on `2026-12-21`, `v1.12.0` at `145f6b3a1f`; `main` inspected at `99807607b` on `2026-12-26`)
 
-- **`pi-agents`:** `v0.47.0` + the Pi `1.10.0` and `1.12.0` upgrades, to be
+- **`pi-agents`:** `v0.47.0` + the Pi `1.10.0` and `1.12.0` upgrades (`#144`, `#146`), to be
   released together. Users go from `pi-durable` `1.9.0` to `1.12.0`.
 - **`packages/durable` (`1.10.0` → `1.12.0`):**
   - Compaction summaries set no `maxTokens` (`#13546`). Nothing of ours sets

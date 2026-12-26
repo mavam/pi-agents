@@ -846,6 +846,10 @@ export class ToolTwin {
       sessionManager: SessionManager.inMemory(cwd),
       noTools: "builtin",
     });
+    // Pi's catalog hands every runtime the same object for a built-in model,
+    // so an extension that changes `ctx.model` would change the user's too.
+    if (session.model)
+      session.agent.state.model = structuredClone(session.model);
     // Before binding, which starts the extensions.
     const { onUsage } = options;
     if (onUsage)

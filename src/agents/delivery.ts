@@ -73,6 +73,12 @@ export class Delivery {
     return this.deliveries(false);
   }
 
+  /** The pending results that the parent hasn't been handed yet: neither
+   * posted nor carried by a wait's result. */
+  due(): PendingDelivery[] {
+    return this.pending().filter((each) => !this.inFlight.has(each.id));
+  }
+
   /** Undelivered results; `withheld` adds those a wait or a graph holds. */
   private deliveries(withheld: boolean): PendingDelivery[] {
     const deliveries: PendingDelivery[] = [];
@@ -174,14 +180,12 @@ export class Delivery {
     const ids = new Set(all.map((each) => each.id));
     for (const id of this.inFlight.keys())
       if (!ids.has(id)) this.inFlight.delete(id);
-    const due = () =>
-      this.pending().filter((each) => !this.inFlight.has(each.id));
     // Ask the parent only when it may hold something new: results in
     // flight, results about to go out, and, once, those of a past process.
     if (
       this.reconciled &&
       this.inFlight.size === 0 &&
-      (due().length === 0 || !this.options.parent.canDeliver())
+      (this.due().length === 0 || !this.options.parent.canDeliver())
     )
       return;
     this.reconciled = true;
@@ -190,7 +194,7 @@ export class Delivery {
       [...ids].map((id) => ({ id })),
     );
     await this.acknowledgeAll(all.filter((each) => received.has(each.id)));
-    const next = due();
+    const next = this.due();
     if (next.length === 0 || !this.options.parent.canDeliver()) return;
     for (const each of next) this.inFlight.set(each.id, { carried: false });
     try {

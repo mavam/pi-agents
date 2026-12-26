@@ -245,7 +245,7 @@ describe("child-agent lifecycle protocol", () => {
     const publisher = new AgentStatePublisher(
       events,
       () => service.list(),
-      () => attached && service.pendingDeliveries().length > 0,
+      () => attached && service.dueDeliveries().length > 0,
     );
     const unsubscribe = service.subscribe(() => publisher.update());
     try {

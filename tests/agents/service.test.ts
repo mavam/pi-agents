@@ -292,6 +292,9 @@ describe("AgentService", () => {
     });
     expect(service.get("w")?.result?.text).toBe("done: [user] continue");
     expect(outcome.deliveries).toHaveLength(1);
+    // The wait's result carries it, so nothing waits for Pi to take it.
+    expect(service.pendingDeliveries()).toHaveLength(1);
+    expect(service.dueDeliveries()).toEqual([]);
     parentOf(service).hold(outcome.deliveries);
     await until(() => service.get("w")?.closed === true);
     expect(service.pendingDeliveries()).toEqual([]);

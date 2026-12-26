@@ -61,8 +61,7 @@ export default function agentExtension(pi: ExtensionAPI): void {
     pi.events,
     () => host.current()?.list() ?? [],
     () =>
-      focus.isPaneOpen() &&
-      (host.current()?.pendingDeliveries().length ?? 0) > 0,
+      focus.isPaneOpen() && (host.current()?.dueDeliveries().length ?? 0) > 0,
   );
   const transcript = new MessageTranscript(pi);
   const usage = new UsageRecorder(pi, (problem, ctx) =>

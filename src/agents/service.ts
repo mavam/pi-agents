@@ -927,6 +927,12 @@ export class AgentService {
     return this.delivery.pending();
   }
 
+  /** The pending deliveries that Pi hasn't been handed yet, so only these
+   * wait for it to take them. */
+  dueDeliveries(): PendingDelivery[] {
+    return this.delivery.due();
+  }
+
   /** Mark a delivery done. An answered agent closes, and so does a graph. */
   async acknowledge(delivery: PendingDelivery): Promise<void> {
     await this.delivery.acknowledge(delivery);

@@ -67,6 +67,7 @@ import {
   visibleWidth,
 } from "@earendil-works/pi-tui";
 import { CONTEXT } from "../agents/context.js";
+import { currentTool } from "../agents/derive.js";
 import {
   INPUT_KINDS,
   type InputEntry,
@@ -163,14 +164,13 @@ function queuedOrigin(item: InboxItem): InputOrigin {
   );
 }
 
-/** Queued texts of an inbox that Esc returns to the editor, steering
- * first like Pi restores them; messages from other agents and results stay
- * theirs. */
-export function queuedTexts(inbox: InboxState): string[] {
+/** Texts of the inputs an interrupt withdrew that Esc returns to the
+ * editor, steering first like Pi restores them; messages from other agents
+ * and results stay theirs. */
+export function withdrawnTexts(inputs: readonly InboxItem[]): string[] {
   const steer: string[] = [];
   const followUp: string[] = [];
-  for (const item of inbox.items) {
-    if (item.mode === "write") continue;
+  for (const item of inputs) {
     const origin = queuedOrigin(item);
     if (origin.kind === "message" || origin.kind === "results") continue;
     (item.mode === "steer" ? steer : followUp).push(origin.text);
@@ -301,7 +301,8 @@ class ChatView {
       if (slot.status === "pending") continue;
       const component = this.tool(slot.name, slot.callId);
       component.setArgsComplete();
-      if (slot.status !== "running") continue;
+      if (slot.status === "done") continue;
+      // A parked call keeps its progress: a script still lists its calls.
       component.markExecutionStarted();
       // A script's tool calls so far, drawn like the calls its result lists.
       const calls = liveScriptCalls(live, slot.callId);
@@ -533,7 +534,7 @@ class ChatView {
 function statusText(live: LiveState): string {
   const generation = live.generation;
   const compaction = live.compactions?.[0];
-  const runningTool = live.tools?.find((slot) => slot.status === "running");
+  const tool = currentTool(live);
   if (generation?.retry !== undefined)
     return `Retrying (attempt ${generation.attempt + 1}): ${generation.retry.error}`;
   if (generation?.deferred !== undefined)
@@ -544,10 +545,9 @@ function statusText(live: LiveState): string {
       : `Compacting (${compaction.trigger})...`;
   // The agent waits for agents it spawned; Pi places messages only after
   // that. Esc ends the wait without stopping those agents.
-  if (runningTool?.name === WAIT_TOOL)
+  if (tool?.name === WAIT_TOOL)
     return "Waiting for agents; messages wait until they finish (esc stops waiting)";
-  if (runningTool !== undefined)
-    return `Running ${runningTool.name}... (esc to interrupt)`;
+  if (tool !== undefined) return `Running ${tool.name}... (esc to interrupt)`;
   if (live.run !== undefined) return "Working... (esc to interrupt)";
   return "";
 }
@@ -817,12 +817,12 @@ class AgentPane implements Component {
     }
     if (this.interrupting) return;
     this.interrupting = true;
-    const queued = queuedTexts(inboxOf(this.view));
     void this.options.service
       .interrupt(this.options.agentId)
-      .then(() => {
-        if (queued.length === 0 || this.disposed) return;
-        this.editor.setText(restoredEditorText(queued, this.editor.getText()));
+      .then((withdrawn) => {
+        const texts = withdrawnTexts(withdrawn);
+        if (texts.length === 0 || this.disposed) return;
+        this.editor.setText(restoredEditorText(texts, this.editor.getText()));
         this.tui.requestRender();
       })
       .catch((error) =>

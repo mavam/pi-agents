@@ -140,7 +140,9 @@ recovery use the same transcript evidence.
 Waiting holds nothing. A node that sent its agent the job, and an agent's
 wait for its groups, sleep until the work they wait for signals that it
 settled, so they occupy no running work meanwhile, and a restart finds
-them where they were, timeouts included.
+them where they were, timeouts included. A script whose calls all wait
+parks the same way and resumes by replaying what it did. It is still the
+agent's current tool, so views show it as running.
 
 Cancellation follows the work. Interrupting an agent corrects it: its
 agents keep working, and their results wait until the agent answered
@@ -248,7 +250,9 @@ The optional cap limits active agents rather than individual requests.
 Keeping an agent's requests together benefits model servers with a single
 conversation cache. An agent that waits for its agents yields its slot so
 the cap cannot prevent them from running; an agent that ends its turn
-instead holds no slot anyway.
+instead holds no slot anyway. An agent whose script parks keeps its slot:
+scripts can't wait for agents, so the script never waits for work that
+needs the slot.
 
 ## Tools from Pi
 
@@ -284,9 +288,9 @@ selection.
 Discovery calls such as `api()` and MCP resource tools need the catalog
 rather than a single tool. They wait for connecting servers up to the
 startup budget. Recovery also waits for servers needed by unfinished calls,
-including scripts interrupted before saving their catalog or using live
-discovery. Agents wait once for servers with `direct` tools before starting
-work.
+including scripts interrupted before saving their catalog, and running or
+parked ones that use live discovery. Agents wait once for servers with
+`direct` tools before starting work.
 
 The twin is separate from the user's session: it connects to the servers
 again and never shares the user's conversation, UI, or session-only
@@ -294,8 +298,17 @@ changes. The one exception is usage its extensions record in its session
 with `pi.appendUsage()`, such as that of a model a tool calls: the user
 paid for it, and the twin's session keeps nothing, so it reaches the
 user's session as the extension records it, as if the extension ran
-there. Usage a tool returns with its result belongs to the call, like that
-of any tool: it counts toward the calling agent's usage.
+there. Its extensions see the user's model as the session's if the twin
+has it too, which it lacks when the model comes from an extension that
+isn't shared. The twin looks the model up by name in its own
+configuration rather than taking the session's model object, since that
+one's endpoint may not be the one that the twin's credentials are for.
+Closing the twin waits until logins it is refreshing are saved, since a
+provider accepts a refresh token only once, but not for a refresh that
+outlasts Pi's own limit: a provider that never answers must not keep the
+user from quitting or switching sessions. Usage a tool returns with its
+result belongs to the call, like that of any tool: it counts toward the
+calling agent's usage.
 
 Every agent gets all of its own tools: choosing among them would be
 policy, and an allowlist that named them would break as servers connect and
@@ -310,8 +323,9 @@ after a crash unless its author marks it as read-only or idempotent.
 Agents share the parent's models, so logins and providers that extensions
 registered work for them too. Each agent's system prompt names its own
 model and provider, which can differ from the parent's. Pi sets the client
-identity per request, outside the models. Agents use Pi's `User-Agent` and
-attribution on every request, including compaction and scripts' model calls.
+identity per request, outside the models. Agents use Pi's `User-Agent`,
+client token, and attribution on every request, including compaction and
+scripts' model calls.
 
 ## Recovery
 

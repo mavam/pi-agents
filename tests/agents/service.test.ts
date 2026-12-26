@@ -7,7 +7,7 @@ import {
   fauxProvider,
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
-import type { ConversationId } from "@earendil-works/pi-durable";
+import { type ConversationId, LiveDoc } from "@earendil-works/pi-durable";
 import type { AgentService } from "../../src/agents/service.js";
 import { WaitInterrupted } from "../../src/agents/types.js";
 import { formatAgentLine } from "../../src/ui/format.js";
@@ -271,7 +271,16 @@ describe("AgentService", () => {
         ],
       })
       .then((graph) => graph.nodes[0]?.agentId ?? "");
-    await until(() => service.get("w")?.state === "working");
+    // The agent counts as working already before it gets the job, when an
+    // interrupt has nothing to abort yet.
+    await until(async () => {
+      const live = await hostOf(service).harness.harness.snapshot(
+        LiveDoc,
+        Number(agent) as ConversationId,
+        BACKGROUND_CONTEXT,
+      );
+      return live?.run !== undefined;
+    });
     const waiting = service.waitFor([{ kind: "agent", id: agent }], {
       carrier: true,
     });

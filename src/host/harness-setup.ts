@@ -95,12 +95,15 @@ export function createHarnessSettings(
 
 /**
  * How agents' model requests identify themselves, as Pi's own do: a
- * detailed `User-Agent` with Pi's version, and attribution to Pi.
+ * detailed `User-Agent` with Pi's version, Pi's client token, which only
+ * Pi's own services get, and attribution to Pi. Mirrors Pi's
+ * `getClientIdentity()`, which it doesn't export.
  */
 export function harnessIdentity(): ClientIdentity {
   return {
     userAgent: "detailed",
     version: VERSION,
+    client: "pi-coding-agent",
     attribution: PI_ATTRIBUTION,
   };
 }

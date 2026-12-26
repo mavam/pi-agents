@@ -15,11 +15,11 @@ import {
   displayedResult,
   liveScriptCalls,
   openAgentPane,
-  queuedTexts,
   restoredEditorText,
   routeTranscriptMouse,
   wheelScrollBack,
   windowTranscript,
+  withdrawnTexts,
 } from "../../src/ui/attach.js";
 import { expandableCard } from "../../src/ui/expandable.js";
 
@@ -75,22 +75,19 @@ describe("attach view", () => {
     ]);
   });
 
-  test("restores queued messages, steering first, before the draft", () => {
-    const queued = queuedTexts({
-      items: [
-        { id: 1, mode: "followUp", ...userInput("then tests") },
-        { id: 2, mode: "steer", ...userInput("focus on errors") },
-        { id: 3, mode: "write", entry: {} },
-        // Results of agents it spawned come again after an interrupt.
-        {
-          id: 4,
-          mode: "followUp",
-          content: "[results] scout answered",
-          entry: { kind: "pi-agents.results", data: { groups: [] } },
-        },
-        { id: 5, mode: "steer", ...agentMessageInput("api", "done") },
-      ],
-    } as never);
+  test("restores withdrawn messages, steering first, before the draft", () => {
+    const queued = withdrawnTexts([
+      { id: 1, mode: "followUp", ...userInput("then tests") },
+      { id: 2, mode: "steer", ...userInput("focus on errors") },
+      // Results of agents it spawned come again after an interrupt.
+      {
+        id: 4,
+        mode: "followUp",
+        content: "[results] scout answered",
+        entry: { kind: "pi-agents.results", data: { groups: [] } },
+      },
+      { id: 5, mode: "steer", ...agentMessageInput("api", "done") },
+    ] as never);
     expect(queued).toEqual(["focus on errors", "then tests"]);
     expect(restoredEditorText(queued, "draft")).toBe(
       "focus on errors\n\nthen tests\n\ndraft",

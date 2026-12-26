@@ -228,7 +228,8 @@ Non-abort tool observers run inline, so keep them quick; abort and
 interruption cleanup notifications do not block `agent_stop` or shutdown.
 A call that parked at a gate (such as an approval or a connecting MCP
 server) runs `onAgentToolStart` again when it wakes, whereas a tool that
-parks during execution (such as `agent_wait`) resumes without it.
+parks during execution (such as `agent_wait`, or a script whose own calls
+all wait) resumes without it.
 `onAgentToolEnd` runs before commit, so a crash can repeat it; on crash
 recovery mid-execution or for rejected and invalid calls it can run
 without a preceding `onAgentToolStart` in the current process; and

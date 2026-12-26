@@ -96,6 +96,11 @@ the agent tools' results as data: `agent_status` lists `agents` with their
 `to`, the `mode`, whether it `interrupted` the recipient, and how many
 queued messages from you or Pi it `dropped`; and `agent_spawn` returns the `group` and its
 `agents`, each with `id` and `name`. A refused call rejects with its reason.
+A script gets up to 1 MiB of a command's output from `bash`, while the
+agent itself sees at most the last 2,000 lines or 50 KB. A script whose
+calls all wait, such as for an MCP server that still connects, pauses until
+one of them ends, also across a restart of Pi. Its `timeout_ms` keeps
+counting meanwhile.
 Scripts can also use [`models`](https://pi.dev/docs/latest/codemode#models)
 to list models, run classifiers, and generate images. These calls count
 toward the agent's usage in the panel, but not in Pi's

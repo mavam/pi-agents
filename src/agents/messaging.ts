@@ -38,13 +38,12 @@ import {
   defineExtension,
   defineTool,
   type Extension,
-  InboxDoc,
-  type InboxState,
   type InputSubmissionDraft,
   type TaskId,
   type ToolExecutionApi,
   type ToolExecutionResult,
   type Tx,
+  type WithdrawnInput,
 } from "@earendil-works/pi-durable";
 import { type Static, Type } from "typebox";
 import { StringEnum } from "../schema.js";
@@ -109,18 +108,11 @@ export function droppedNote(dropped: number): string {
     : "";
 }
 
-/** How many inputs an interrupt would drop from the inbox: what the user
- * and the parent sent, not other agents' messages, which stay queued, nor
- * results, which come again. */
-export function queuedMessages(
-  inbox: Readonly<InboxState> | undefined,
-): number {
-  return (inbox?.items ?? []).filter(
-    (item) =>
-      item.mode !== "write" &&
-      item.onAbort !== "keep" &&
-      item.entry?.kind !== RESULTS_ENTRY,
-  ).length;
+/** How many messages an interrupt dropped: what the user and the parent
+ * sent, not results, which come again. Other agents' messages stay queued,
+ * so an abort never withdraws them. */
+export function droppedMessages(withdrawn: readonly WithdrawnInput[]): number {
+  return withdrawn.filter((item) => item.entry?.kind !== RESULTS_ENTRY).length;
 }
 
 /**
@@ -476,17 +468,13 @@ export function createMessagingExtension(
               if (admitted === "new") {
                 const conversation = await api.conversation(to, context);
                 if (!conversation) return "missing";
-                interrupted = {
-                  working: hub.state(bound.to) === "working",
-                  dropped: queuedMessages(
-                    await api.snapshot(InboxDoc, to, context),
-                  ),
-                };
+                const working = hub.state(bound.to) === "working";
                 // A cancelled call stops waiting for the abort and ends its
                 // send here; the turn holds until the watermark.
                 const fence = hub.interrupt(bound.to);
                 hold(fence);
-                await awaitWithContext(fence, context);
+                const withdrawn = await awaitWithContext(fence, context);
+                interrupted = { working, dropped: droppedMessages(withdrawn) };
               }
             }
             const conversation = await api.conversation(to, context);

@@ -40,6 +40,7 @@ import { GraphTask, NodeTask } from "../agents/graphs.js";
 import type { AgentHooks } from "../hooks.js";
 import { ExecutionEnvs } from "./harness-setup.js";
 import { AgentRequestHooks, type HookReporter } from "./hooks.js";
+import { trackProviderSessions } from "./provider-sessions.js";
 import { ToolTwin, twinWanted } from "./twin.js";
 import {
   reachForToolCall,
@@ -74,6 +75,8 @@ export interface AgentHarnessOptions {
     extensions: readonly string[];
     /** Whether the session trusts its project. */
     trusted: boolean;
+    /** The session's model, which the twin's extensions see as theirs. */
+    model?: { provider: string; id: string };
     onProblem: (message: string) => void;
     /** How long to wait for a connecting MCP server when needed. */
     startupWaitMs?: number;
@@ -105,7 +108,7 @@ async function openTwin(
 }
 
 /** Minimal read-only view of pi-durable's `pi.codemode.run` document to check
- * whether an `execute`-phase codemode task already saved its initial catalog
+ * whether a codemode task that already ran saved its initial catalog
  * or settled its outcome. */
 const CodemodeRunSnapshotDoc = defineDoc<{
   start?: JsonValue;
@@ -221,12 +224,13 @@ async function waitForResumedMcp(
       if (call.name === CODEMODE_TOOL_NAME) {
         const checkpoint = record.state
           .checkpoint as Partial<ToolTaskCheckpoint> | null;
-        // An unfinished codemode call in `execute` skips `beforeTool`: wait
-        // before taking its execution snapshot if `pi.codemode.run.start` was
-        // not saved yet, or if the script uses a discovery global (`api()`,
-        // `searchTools()`, `describeNamespace()`, `describeTool()`) which reads
-        // live tools from `api.agent()` without passing through `beforeNestedTool`.
-        if (checkpoint?.phase === "execute") {
+        // An unfinished codemode call that already ran, also one that parked
+        // on its nested calls, skips `beforeTool`: wait before it runs again
+        // if `pi.codemode.run.start` was not saved yet, or if the script uses
+        // a discovery global (`api()`, `searchTools()`,
+        // `describeNamespace()`, `describeTool()`), which reads live tools
+        // from `api.agent()` without passing through `beforeNestedTool`.
+        if (checkpoint?.phase === "execute" || checkpoint?.phase === "parked") {
           const run = await harness.snapshot(
             CodemodeRunSnapshotDoc,
             record.id,
@@ -322,11 +326,16 @@ export async function openAgentHarness(
   const registry = createRegistry();
   installAgentExtensions(registry, options.extensions);
   const envs = new ExecutionEnvs(options.cwd);
+  const providers = trackProviderSessions(options.models);
+  const closeProviders = () =>
+    providers.close((error) =>
+      options.onReport?.({ error, kind: "host_error", callback: "models" }),
+    );
   const requests = options.lifecycle?.hooks.some(
     (hook) => hook.onAgentRequest || hook.onAgentResponse,
   )
     ? new AgentRequestHooks(
-        options.models,
+        providers.models,
         options.lifecycle.sessionId,
         options.lifecycle.hooks,
         options.lifecycle.report,
@@ -353,7 +362,7 @@ export async function openAgentHarness(
     harness = await Harness.open(
       options.storage,
       {
-        models: requests?.models ?? options.models,
+        models: requests?.models ?? providers.models,
         identity: options.identity,
         registry,
         // Read at each use, so getters of the given settings are too.
@@ -390,6 +399,7 @@ export async function openAgentHarness(
         try {
           await opened.close(CONTEXT);
         } finally {
+          closeProviders();
           unobserve?.();
           try {
             await envs.cleanup(CONTEXT);
@@ -408,6 +418,7 @@ export async function openAgentHarness(
     try {
       await harness?.close(CONTEXT);
     } finally {
+      closeProviders();
       unobserve?.();
       try {
         await envs.cleanup(CONTEXT);

@@ -285,8 +285,7 @@ export interface TargetRef {
 
 /** An agent or a graph, as a name resolves. */
 export type Target =
-  | { kind: "agent"; info: AgentInfo }
-  | { kind: "graph"; info: GraphInfo };
+  { kind: "agent"; info: AgentInfo } | { kind: "graph"; info: GraphInfo };
 
 /** A live task of the agent host, for diagnostics and tests. */
 export interface TaskNode {

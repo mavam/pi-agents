@@ -38,6 +38,10 @@ import { Type } from "typebox";
 /** How long waiting gives connecting servers before moving on, as in Pi. */
 export const TWIN_STARTUP_WAIT_MS = 10_000;
 
+/** How long closing waits for a login refresh: a second longer than the 15
+ * that Pi gives one, so only a refresh that ignores Pi's limit is cut off. */
+const LOGIN_WAIT_MS = 16_000;
+
 /** A tool that reaches the MCP servers named in its input, so Pi's MCP
  * extension waits for them before it runs. Hidden: nothing calls it. */
 const READY_TOOL = "pi_agents_twin_ready";
@@ -109,10 +113,16 @@ export interface ToolTwinOptions {
   /** Whether the session trusts its project: only then do the project's
    * `mcp.json` and installed packages count, as in Pi. */
   trusted: boolean;
+  /** The session's model, which the extensions see as the twin's if the
+   * twin has it too. Only its name: the session's model object can hold an
+   * endpoint that the twin's credentials aren't for. */
+  model?: { provider: string; id: string };
   /** A problem the user should know about; the twin keeps working. */
   onProblem: (message: string) => void;
   /** How long to wait for a connecting MCP server when needed. */
   startupWaitMs?: number;
+  /** How long closing waits for a login refresh. */
+  loginWaitMs?: number;
   /** Usage an extension records with `pi.appendUsage()`, when it does;
    * the twin's session would lose it. */
   onUsage?: (record: UsageRecord) => void;
@@ -739,6 +749,7 @@ export class ToolTwin {
     private readonly mcpToolOwners: ReadonlyMap<string, string>,
     private readonly onProblem: (message: string) => void,
     private readonly startupWaitMs: number,
+    private readonly loginWaitMs: number,
   ) {
     const merged = mergeMcpServers(configured, getRegistered());
     this.servers = merged.servers;
@@ -769,8 +780,15 @@ export class ToolTwin {
     const mcpToolOwners = new Map<string, string>();
     // No settings of its own: none of the user's packages to resolve, and
     // the session's trust decides whether MCP reads the project's config.
+    // Without a default model that the twin has, Pi may ask a provider's
+    // service for one, which delays opening by up to five seconds.
     const settingsManager = SettingsManager.inMemory(
-      {},
+      options.model
+        ? {
+            defaultProvider: options.model.provider,
+            defaultModel: options.model.id,
+          }
+        : {},
       { projectTrusted: trusted },
     );
     const resourceLoader = new DefaultResourceLoader({
@@ -828,6 +846,10 @@ export class ToolTwin {
       sessionManager: SessionManager.inMemory(cwd),
       noTools: "builtin",
     });
+    // Pi's catalog hands every runtime the same object for a built-in model,
+    // so an extension that changes `ctx.model` would change the user's too.
+    if (session.model)
+      session.agent.state.model = structuredClone(session.model);
     // Before binding, which starts the extensions.
     const { onUsage } = options;
     if (onUsage)
@@ -859,6 +881,7 @@ export class ToolTwin {
       mcpToolOwners,
       onProblem,
       options.startupWaitMs ?? TWIN_STARTUP_WAIT_MS,
+      options.loginWaitMs ?? LOGIN_WAIT_MS,
     );
     twin.trackServers(twin.servers, true, mcpRegisteredNamespaces);
     return twin;
@@ -1613,7 +1636,10 @@ export class ToolTwin {
     };
   }
 
-  /** Close the twin's connections. */
+  /** Close the twin's connections, and wait for logins that its MCP servers
+   * or extensions are refreshing: exiting before Pi saved a rotated token
+   * would lose the login. An extension's refresh may never end, which must
+   * not keep the user from quitting or switching sessions. */
   async close(): Promise<void> {
     clearInterval(this.prefixTimer);
     this.prefixTimer = undefined;
@@ -1633,6 +1659,17 @@ export class ToolTwin {
       reason: "quit",
     });
     this.session.dispose();
+    const saved = this.session.modelRuntime.dispose().then(() => true);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<false>((resolve) => {
+      timer = setTimeout(() => resolve(false), this.loginWaitMs);
+    });
+    const settled = await Promise.race([saved, late]);
+    clearTimeout(timer);
+    if (!settled)
+      this.onProblem(
+        "a login refresh didn't end, so agents closed without it; you may have to sign in again",
+      );
   }
 
   private nextId(): string {

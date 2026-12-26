@@ -9,6 +9,7 @@ import type {
   LiveState,
   RunFailure,
   SubmissionRecord,
+  ToolSlot,
   UsageState,
 } from "@earendil-works/pi-durable";
 import {
@@ -127,11 +128,24 @@ export function latestHeadline(thinking: string): string | undefined {
   return last && last.length > 0 ? last : undefined;
 }
 
+/**
+ * The tool call the agent is on: one that runs, or else one that parked,
+ * such as a wait for agents or a script whose own calls all wait.
+ */
+export function currentTool(live: Readonly<LiveState>): ToolSlot | undefined {
+  return (
+    live.tools?.find((slot) => slot.status === "running") ??
+    live.tools?.find(
+      (slot) => slot.status === "sleeping" || slot.status === "waiting",
+    )
+  );
+}
+
 export function activityOf(live: LiveState | undefined): AgentActivity {
   if (!live) return {};
   const activity: AgentActivity = {};
-  const running = live.tools?.find((slot) => slot.status === "running");
-  if (running) activity.tool = running.name;
+  const tool = currentTool(live);
+  if (tool) activity.tool = tool.name;
   const message = live.generation?.message as AssistantMessage | undefined;
   if (message) {
     const thinking = message.content
@@ -179,8 +193,7 @@ export function resultOf(
  * while the submission is still open.
  */
 export type SubmissionOutcome =
-  | RequestOutcome
-  | { kind: "interrupted"; since: number };
+  RequestOutcome | { kind: "interrupted"; since: number };
 
 export function outcomeOf(
   submission: SubmissionRecord | undefined,

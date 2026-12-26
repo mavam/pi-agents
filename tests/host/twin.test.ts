@@ -4,6 +4,7 @@ import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 import * as path from "node:path";
 import { createModels } from "@earendil-works/pi-ai/models";
+import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import {
   fauxAssistantMessage,
   fauxProvider,
@@ -3680,10 +3681,7 @@ test("the twin has the session's model without asking for a default, and closes 
       const { session } = twin as unknown as {
         session: {
           model: unknown;
-          modelRuntime: {
-            getAuth(id: string): Promise<unknown>;
-            getModel(provider: string, id: string): unknown;
-          };
+          modelRuntime: { getAuth(id: string): Promise<unknown> };
         };
       };
       // From the twin's own configuration, which its credentials are for.
@@ -3691,10 +3689,6 @@ test("the twin has the session's model without asking for a default, and closes 
         ...model,
         baseUrl: `${origin}/v1`,
       });
-      // A copy: other sessions can hold the catalog's object.
-      expect(session.model).not.toBe(
-        session.modelRuntime.getModel(model.provider, model.id),
-      );
       void session.modelRuntime.getAuth("radius").catch(() => {});
       await refreshing.promise;
       await twin.close();
@@ -3713,5 +3707,28 @@ test("the twin has the session's model without asking for a default, and closes 
   } finally {
     gateway.closeAllConnections();
     gateway.close();
+  }
+});
+
+test("the twin has its own copy of a built-in model, whose object Pi's sessions share", async () => {
+  const [model] = getBuiltinModels("anthropic");
+  if (!model) throw new Error("no built-in model");
+  fs.writeFileSync(
+    path.join(process.env.PI_CODING_AGENT_DIR ?? "", "auth.json"),
+    JSON.stringify({ anthropic: { type: "api_key", key: "test" } }),
+  );
+  const twin = await ToolTwin.open({
+    cwd: trackedTempDir(),
+    extensions: [],
+    trusted: false,
+    model: { provider: model.provider, id: model.id },
+    onProblem: () => {},
+  });
+  try {
+    const { session } = twin as unknown as { session: { model: unknown } };
+    expect(session.model).toEqual(model);
+    expect(session.model).not.toBe(model);
+  } finally {
+    await twin.close();
   }
 });

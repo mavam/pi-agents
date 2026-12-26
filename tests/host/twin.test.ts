@@ -3680,7 +3680,10 @@ test("the twin has the session's model without asking for a default, and closes 
       const { session } = twin as unknown as {
         session: {
           model: unknown;
-          modelRuntime: { getAuth(id: string): Promise<unknown> };
+          modelRuntime: {
+            getAuth(id: string): Promise<unknown>;
+            getModel(provider: string, id: string): unknown;
+          };
         };
       };
       // From the twin's own configuration, which its credentials are for.
@@ -3688,6 +3691,10 @@ test("the twin has the session's model without asking for a default, and closes 
         ...model,
         baseUrl: `${origin}/v1`,
       });
+      // A copy: other sessions can hold the catalog's object.
+      expect(session.model).not.toBe(
+        session.modelRuntime.getModel(model.provider, model.id),
+      );
       void session.modelRuntime.getAuth("radius").catch(() => {});
       await refreshing.promise;
       await twin.close();

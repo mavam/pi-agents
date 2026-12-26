@@ -31,16 +31,21 @@ release.
 
 ## How `pi-agents` Could Work With Roam
 
-### Recommendation: don't port, try Roam's subagents first
+### Decision: no port, no plugin for now
 
-Recommended to Matthias on `2026-12-26`; he has not decided on a plugin.
+Matthias decided this on `2026-12-26`, after an agent tried the built-in
+subagents of Roam `1.12.0` (see [the trial](#what-the-trial-showed)).
 
 1. Don't port `pi-agents` as a whole. Keep `coding-agent` as its host for
    terminal users.
-2. Use Roam's built-in subagents on real work first.
-3. If they fall short, prototype a small separate plugin in `roam/` in this
-   repository, limited to what they lack: `after`, stop on failure, one
-   merged result, and a graph pane.
+2. In Roam, use the built-in subagents without `wait`.
+3. Reconsider a small separate plugin in `roam/` in this repository, limited
+   to `after`, stop on failure, one merged result, and a graph pane, if real
+   use shows one of these:
+   - The main agent skips or misorders steps in larger graphs or after a
+     compaction.
+   - Its extra turns get expensive on the models in daily use.
+   - Not seeing which agent waits for which gets in the way.
 
 ### What Roam's subagents cover
 
@@ -52,20 +57,55 @@ namespace `pi__subagents__tools`: `spawn`, `send`, `answer`, `update`,
   tools; `context: "fresh" | "fork"`; messages to the main agent and between
   siblings; and reports back to the sender. In scripts, `wait: true` returns
   the answer, `once: true` also archives the agent, and `schema` asks for a
-  structured answer. `Promise.all` covers fan-out.
-- **Missing:** background graphs with `after`, stop on failure, and one
-  merged result; agents that start agents (only the main agent spawns);
+  structured answer. `answer({ name })` in a script passes a result on to
+  another agent unchanged.
+- **Missing as features:** background graphs with `after`, stop on failure,
+  and one merged result. Without `wait`, the main agent does all three
+  itself, one turn per report.
+- **Missing:** agents that start agents (only the main agent spawns);
   interrupting with a replacement message; and built-in profiles.
-- **`after` as a script isn't durable.** A script can await one `wait: true`
-  spawn before the next, but it keeps the main agent's turn busy until it
-  ends, and it doesn't survive a restart. `waitFor()` in `tool.ts` waits
-  with `api.waitForTask()`, which doesn't park the call, so code mode
-  doesn't park either. `spawn` also declares no `replay`, so recovery ends
-  the call with "was interrupted and may have partially run" and the script
-  fails, while the subagent works on. This comes from reading Roam's source
-  and from running the same tool shape on `pi-durable` `1.12.0`; nobody has
-  run it in Roam. It would change if `spawn` parked on its carrier task, so
-  check that on every release.
+- **`wait` isn't durable.** A script that waits for a spawn or a send fails
+  when the worker or server restarts, with "was interrupted and may have
+  partially run". The subagent works on, but its answer never reaches the
+  main agent: the carrier task marks it as delivered to the waiting call
+  (`settled` in `tasks.ts`), whether or not that call still exists. A script
+  timeout loses the answer the same way. The cause is that `waitFor()` in
+  `tool.ts` waits with `api.waitForTask()`, which doesn't park the call, and
+  that `spawn` declares no `replay`. A plugin reload doesn't interrupt it.
+  Check on every release whether waiting calls park.
+
+### What the trial showed
+
+One agent used Roam `1.12.0` on `2026-12-26` with Gemini 3.8 Flash, mostly
+one run per scenario. Claude and GPT models, graphs of more than seven
+agents, real model errors, and a compaction during a graph are untested.
+
+- **Without `wait`:** a fan-out, pipelines, follow-ups, and a seven-step
+  graph ran in order. Each result arrived once, also after killing the
+  worker or the server, and the main agent answered questions meanwhile. Its
+  own turns were $0.10 of $0.37 for the seven steps.
+- **With `wait`:** every restart broke the script. The person's messages
+  waited until it ended, for over four minutes in one case. The main agent
+  recovered poorly: it repeated work, polled, or went astray.
+- **Models choose `wait` by default:** in 4 of 4 runs unless asked for
+  background work, and in 0 of 5 with this rule in the project's
+  `AGENTS.md`:
+
+  > Start subagents and message them without `wait` or `once`, then end your
+  > turn: their answers arrive as messages, also after a restart. When one
+  > needs the answers of others, start it once those have arrived. Don't
+  > retype their answers: in the script that starts it, read each with
+  > `answer({ name })` and put its `text` into the task. Until the last
+  > answer is in, reply to each with one short line and call no other tools.
+
+- **Web UI:** a bar, a list grouped by state, a card per spawn, and a tab per
+  agent. Neither shows dependencies or steps that haven't started. After a
+  restart, waiting spawns show as failed although their agents work on.
+- **Upstream bugs seen, not reported:** the lost answers above; Google Vertex
+  with Application Default Credentials signs in, but every request asks to
+  sign in again (`NO_AMBIENT` in `plugins/providers/stored-credential.ts`);
+  and `bash` commands outlive a killed worker while the agent runs them
+  again.
 
 ### What third-party plugins show
 
@@ -74,8 +114,8 @@ namespace `pi__subagents__tools`: `spawn`, `send`, `answer`, `update`,
   registers them with `AgentKind.addAgent`, so they appear in Roam's
   subagent list, and submits work through its own tasks instead of the
   built-in spawn. Its engine is shared between hosts: the host passes in its
-  `pi-durable` module. That makes a graph plugin feasible without private
-  imports.
+  `pi-durable` module. After a server kill, both results of a trial run
+  arrived once. That makes a graph plugin feasible without private imports.
 - **`pi-roam-power-pack` `0.1.1`** has a `fusion` plugin that adds role
   profiles on top of the built-in subagents by resolving them into spawn
   parameters.
@@ -148,8 +188,8 @@ Revisit and refine these assumptions on every Pi release:
 
 | Question | Current expectation (`2026-12-26`) | What would change our plan |
 |---|---|---|
-| **Built-in Roam subagents (`ERNDL-1631`)** | Named persistent agents, peer messages, fresh/fork context, and script `wait` / `once` / `schema`. Only the main agent spawns. A script that waits for them fails after a restart. | If waiting spawns park, or graphs gain `after`, stop on failure, and one merged result, a plugin has little left to add. |
-| **A Roam plugin** | Recommended only after trying the built-in subagents on real work. Not decided. | Real use that misses `after`, stop on failure, or the merged result. |
+| **Built-in Roam subagents (`ERNDL-1631`)** | Named persistent agents, peer messages, fresh/fork context, and script `wait` / `once` / `schema`. Only the main agent spawns. Reliable without `wait`; with it, a restart or a script timeout loses the answer. | If waiting calls park, the rule against `wait` can go. If graphs gain `after`, stop on failure, and one merged result, a plugin has little left to add. |
+| **A Roam plugin** | Decided against for now, after a trial of the built-in subagents. | The conditions under [the decision](#decision-no-port-no-plugin-for-now). |
 | **External plugin access** | Public package and `/v1` API since `2026-12-21`. `pi-offload-roam` proves durable background agents work from outside. | Breaking `/v1` changes during the alpha. |
 | **Roam in the terminal** | No good terminal interface yet; intended later. | Keep `coding-agent` until Roam ships one or replaces CLI use. |
 | **Agents across sessions** | `agent-to-agent` lets main agents of different sessions message, ask, and stop each other. | If users want `pi-agents` to reach other sessions in the CLI, which has no counterpart. |
@@ -242,8 +282,8 @@ Entries before `2026-12-21` call Roam by its earlier names, `p3` and `p4`.
 
 ### 2026-12-25 — Pi `1.11.0` and `1.12.0` (`v1.11.0` at `968e93846b` on `2026-12-21`, `v1.12.0` at `145f6b3a1f`; `main` inspected at `99807607b` on `2026-12-26`)
 
-- **`pi-agents`:** `v0.47.0` + the Pi `1.10.0` and `1.12.0` upgrades (`#144`, `#146`), to be
-  released together. Users go from `pi-durable` `1.9.0` to `1.12.0`.
+- **`pi-agents`:** `v0.48.0`, with the Pi `1.10.0` and `1.12.0` upgrades (`#144`, `#146`).
+  Users go from `pi-durable` `1.9.0` to `1.12.0`.
 - **`packages/durable` (`1.10.0` → `1.12.0`):**
   - Compaction summaries set no `maxTokens` (`#13546`). Nothing of ours sets
     one. A compaction interrupted under an older version retries without it.
@@ -279,8 +319,8 @@ Entries before `2026-12-21` call Roam by its earlier names, `p3` and `p4`.
   `context`, `git`, `html-widgets`, `model-tools`, `onboarding`, `ports`,
   `search`, and others. Subagent tools are split into one per action behind
   code mode. `apps/p2` is gone.
-- **Decision:** upgrade to `1.12.0`. A Roam plugin is recommended only after
-  trying the built-in subagents, and not decided.
+- **Decision:** upgrade to `1.12.0`. No Roam plugin for now, after trying
+  the built-in subagents.
 - **Worth adopting later:** `onRunEnd` for run-end bookkeeping,
   `ToolRegistration.subject` for `agent_spawn` and `agent_send` in scripts'
   call lists, `MarkdownTheme.resolveLink` for clickable file links in agent

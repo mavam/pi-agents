@@ -179,8 +179,7 @@ export function resultOf(
  * while the submission is still open.
  */
 export type SubmissionOutcome =
-  | RequestOutcome
-  | { kind: "interrupted"; since: number };
+  RequestOutcome | { kind: "interrupted"; since: number };
 
 export function outcomeOf(
   submission: SubmissionRecord | undefined,

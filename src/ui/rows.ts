@@ -80,8 +80,7 @@ export interface RowSource {
 }
 
 type Entry =
-  | { kind: "graph"; info: GraphInfo }
-  | { kind: "agent"; info: AgentInfo };
+  { kind: "graph"; info: GraphInfo } | { kind: "agent"; info: AgentInfo };
 
 export type EntryOrder = (
   left: Pick<AgentInfo, "state" | "createdAt" | "closed">,

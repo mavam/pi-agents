@@ -178,6 +178,9 @@ type Binding = {
   sentAt: number;
 };
 
+/** What a send's interrupt found. */
+type Interrupted = { working: boolean; dropped: number };
+
 /** Whether a send may go ahead: `new` if it may, `logged` if an earlier
  * run already logged or submitted it, else why not. Inside a commit. */
 async function admit(
@@ -455,9 +458,13 @@ export function createMessagingExtension(
           if (typeof bound === "string") return textResult(bound, true);
           await options.afterBind?.(context);
           const to = Number(bound.to) as ConversationId;
-          // What this run's interrupt found: whether the recipient worked,
-          // and how many queued messages it dropped.
-          let interrupted: { working: boolean; dropped: number } | undefined;
+          // What the interrupt found: whether the recipient worked, and how
+          // many queued messages it dropped. Kept for a rerun, which can't
+          // see it anymore.
+          let interrupted =
+            bound.mode === "interrupt"
+              ? await api.memo<Interrupted>("interrupted", context)
+              : undefined;
           const work = async (hold: (pending: Promise<unknown>) => void) => {
             if (bound.mode === "interrupt") {
               const admitted = await api.commit(
@@ -474,7 +481,11 @@ export function createMessagingExtension(
                 const fence = hub.interrupt(bound.to);
                 hold(fence);
                 const withdrawn = await awaitWithContext(fence, context);
-                interrupted = { working, dropped: droppedMessages(withdrawn) };
+                interrupted = await api.memo<Interrupted>(
+                  "interrupted",
+                  { working, dropped: droppedMessages(withdrawn) },
+                  context,
+                );
               }
             }
             const conversation = await api.conversation(to, context);

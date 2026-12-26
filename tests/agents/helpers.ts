@@ -9,7 +9,9 @@ import {
   fauxProvider,
 } from "@earendil-works/pi-ai/providers/faux";
 import {
+  type ConversationId,
   type HookRegistration,
+  LiveDoc,
   MemoryStorage,
   type Storage,
 } from "@earendil-works/pi-durable";
@@ -156,12 +158,7 @@ export function createGatedFaux() {
   const step: FauxResponseStep = async (context, options) => {
     const prompt = lastUserText(context);
     if (prompt.includes("hold"))
-      await new Promise<void>((resolve) => {
-        void gate.then(resolve);
-        options?.signal?.addEventListener("abort", () => resolve(), {
-          once: true,
-        });
-      });
+      await Promise.race([gate, heldUntilAborted(options?.signal)]);
     if (prompt.includes("fail"))
       return fauxAssistantMessage("", {
         stopReason: "error",
@@ -402,4 +399,22 @@ export async function until(
     if (Date.now() > deadline) throw new Error("Timed out waiting");
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
+}
+
+/** Resolves once the agent runs on its job. It counts as working a moment
+ * earlier, when there is nothing to interrupt or steer yet. */
+export function untilRunning(
+  service: AgentService,
+  name: string,
+): Promise<void> {
+  return until(async () => {
+    const id = service.get(name)?.id;
+    if (id === undefined) return false;
+    const live = await hostOf(service).harness.harness.snapshot(
+      LiveDoc,
+      Number(id) as ConversationId,
+      BACKGROUND_CONTEXT,
+    );
+    return live?.run !== undefined;
+  });
 }

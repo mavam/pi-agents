@@ -56,16 +56,24 @@ export function isTwinNamespace(name: string): boolean {
   return name.startsWith(NAMESPACE_EXTENSION);
 }
 
+/** `api` called, or passed on as in `names.map(api)`; not a word in a path
+ * or a string, which would make ordinary scripts wait. */
+const API_GLOBAL = /\bapi\s*\(|(?<![\w$./"'`-])api(?=\s*(?:[),;\]}]|$))/.source;
+
 /** Discovery globals that read live agent tools through `api.agent()`. */
-const CODEMODE_DISCOVERY_PATTERNS =
-  /\b(api\s*\(|(searchTools|describeNamespace|describeTool)\b)/;
+const CODEMODE_DISCOVERY_PATTERNS = new RegExp(
+  `${API_GLOBAL}|\\b(searchTools|describeNamespace|describeTool)\\b`,
+  "m",
+);
 
 /**
  * Discovery globals use the script's catalog without waiting for pending
  * namespaces. MCP resource tools also need a snapshot of connected servers.
  */
-const CODEMODE_ALL_PATTERNS =
-  /\b(api\s*\(|(searchTools|describeNamespace|describeTool|ALL_TOOLS|list_mcp_resources|list_mcp_resource_templates|read_mcp_resource)\b)/;
+const CODEMODE_ALL_PATTERNS = new RegExp(
+  `${API_GLOBAL}|\\b(searchTools|describeNamespace|describeTool|ALL_TOOLS|list_mcp_resources|list_mcp_resource_templates|read_mcp_resource)\\b`,
+  "m",
+);
 
 /** MCP resource tools that reach every connected server, matching Pi's MCP extension. */
 const MCP_RESOURCE_TOOLS = new Set([

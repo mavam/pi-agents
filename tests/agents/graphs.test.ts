@@ -22,6 +22,7 @@ import {
   openService,
   tempDir,
   until,
+  untilRunning,
 } from "./helpers.js";
 
 let services: AgentService[] = [];
@@ -205,7 +206,7 @@ describe("graphs", () => {
       failFast: true,
       agents: agents("slow one", "two"),
     });
-    await until(() => service.get("pair-1")?.state === "working");
+    await untilRunning(service, "pair-1");
     await service.interrupt("pair-1");
     await until(() => service.get("pair-2")?.result !== undefined);
     // An interrupt corrects the agent; its node stays open.
@@ -324,7 +325,7 @@ describe("graphs", () => {
   test("a message to a working graph agent delivers after the graph", async () => {
     const service = await open({ models: scripted().models });
     await service.spawnGraph({ name: "g", agents: agents("medium a", "b") });
-    await until(() => service.get("g-1")?.state === "working");
+    await untilRunning(service, "g-1");
     await service.send("g-1", "steer here", "steer");
     await until(() => service.pendingDeliveries().length > 0);
     const deliveries = service.pendingDeliveries();

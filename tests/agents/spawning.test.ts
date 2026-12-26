@@ -23,6 +23,7 @@ import {
   tempDir,
   textOf,
   until,
+  untilRunning,
 } from "./helpers.js";
 
 const CONTEXT = BACKGROUND_CONTEXT;
@@ -273,7 +274,7 @@ describe("spawning", () => {
     });
     await until(() => service.get("lead")?.result?.text === "checking");
     await service.send("lead", "hold me", "steer");
-    await until(() => service.get("lead")?.state === "working");
+    await untilRunning(service, "lead");
     await service.send("lead", "later", "followUp");
     const sent = await service.send("lead", "go on", "interrupt");
     expect(sent.dropped).toBe(1);
@@ -392,7 +393,7 @@ describe("spawning", () => {
     );
     // x works again, so ending y decides the group but doesn't end it.
     await service.prompt("lead.x", "hold x", "followUp");
-    await until(() => service.get("lead.x")?.state === "working");
+    await untilRunning(service, "lead.x");
     await service.stop("lead.y");
     await service.interrupt("lead.x");
     const delivery = await resultOf(service, "lead");
@@ -463,7 +464,7 @@ describe("spawning", () => {
     expect(group?.claim).toBeUndefined();
     expect(group?.presented).toBeUndefined();
 
-    await until(() => service.get("lead.s")?.state === "working");
+    await untilRunning(service, "lead.s");
     await service.interrupt("lead.s");
     await service.prompt("lead.s", "continue", "auto");
     const delivery = await resultOf(service, "lead");

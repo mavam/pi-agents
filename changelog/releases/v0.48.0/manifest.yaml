@@ -1,0 +1,10 @@
+created: 2026-12-26
+title: Pi 1.12.0 and more reliable agents
+intro: >-
+  This release upgrades pi-agents to Pi 1.12.0, where agents at high thinking levels
+  no longer fail for good after a compaction. It also lets `pi -p` exit right after
+  its answer when agents use OpenAI Codex models, and keeps logins that are being
+  refreshed while agents close.
+source:
+  mode: sync-stable-queue
+  previous_stable: v0.47.0

@@ -52,6 +52,7 @@ describe("harness settings", () => {
     expect(harnessIdentity()).toEqual({
       userAgent: "detailed",
       version: VERSION,
+      client: "pi-coding-agent",
       attribution: PI_ATTRIBUTION,
     });
   });

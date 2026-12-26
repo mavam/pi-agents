@@ -278,8 +278,11 @@ export function createToolsExtension(
       adaptReadOnly(createLsToolDefinition),
       ...codemodeTools,
     ],
+    // Lets a parked script with `timeout_ms` end at its deadline.
+    tasks: codemode.tasks ?? [],
     sections,
-    hooks: fit.hooks ?? [],
+    // codemode's says how to reach tools that only scripts can call.
+    hooks: [...(codemode.hooks ?? []), ...(fit.hooks ?? [])],
   });
   return { extension, close: () => sandbox.close() };
 }

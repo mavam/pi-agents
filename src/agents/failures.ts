@@ -33,6 +33,7 @@ const TASK_LABELS: Record<string, string> = {
   [GENERATION_KIND]: "turn",
   "pi.tool": "tool call",
   "pi.compaction": "compaction",
+  "pi.codemode.deadline": "script timeout",
   [GRAPH_TASK]: "graph",
   [NODE_TASK]: "graph step",
 };

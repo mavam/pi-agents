@@ -6,6 +6,7 @@
  */
 
 import { awaitWithContext, type Context } from "@earendil-works/chord/context";
+import type { WithdrawnInput } from "@earendil-works/pi-durable";
 import type { AgentState, TargetRef } from "./types.js";
 
 export class MessagingHub {
@@ -24,10 +25,12 @@ export class MessagingHub {
   /** Abort an agent's work and record the interrupt's watermark, whoever
    * asked for it, under the agent's turn that the caller holds; the
    * service sets it. Not bound to the caller's call, so the watermark
-   * follows every abort, also when that call is cancelled meanwhile. */
-  interrupt: (agentId: string) => Promise<void> = async () => {
-    throw new Error("Agents are closing");
-  };
+   * follows every abort, also when that call is cancelled meanwhile.
+   * Returns the agent's queued inputs that the abort withdrew. */
+  interrupt: (agentId: string) => Promise<readonly WithdrawnInput[]> =
+    async () => {
+      throw new Error("Agents are closing");
+    };
 
   /** Take an idle turn without waiting behind work that may need the
    * caller to finish, such as result presentation during a refresh. */

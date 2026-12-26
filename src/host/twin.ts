@@ -109,6 +109,8 @@ export interface ToolTwinOptions {
   /** Whether the session trusts its project: only then do the project's
    * `mcp.json` and installed packages count, as in Pi. */
   trusted: boolean;
+  /** The session's model, which the extensions see as the twin's. */
+  model?: { provider: string; id: string };
   /** A problem the user should know about; the twin keeps working. */
   onProblem: (message: string) => void;
   /** How long to wait for a connecting MCP server when needed. */
@@ -769,8 +771,15 @@ export class ToolTwin {
     const mcpToolOwners = new Map<string, string>();
     // No settings of its own: none of the user's packages to resolve, and
     // the session's trust decides whether MCP reads the project's config.
+    // Without a default model, Pi may ask a provider's service for one,
+    // which delays opening by up to five seconds.
     const settingsManager = SettingsManager.inMemory(
-      {},
+      options.model
+        ? {
+            defaultProvider: options.model.provider,
+            defaultModel: options.model.id,
+          }
+        : {},
       { projectTrusted: trusted },
     );
     const resourceLoader = new DefaultResourceLoader({
@@ -1613,7 +1622,9 @@ export class ToolTwin {
     };
   }
 
-  /** Close the twin's connections. */
+  /** Close the twin's connections, and wait for logins that its MCP servers
+   * or extensions are refreshing: exiting before Pi saved a rotated token
+   * would lose the login. */
   async close(): Promise<void> {
     clearInterval(this.prefixTimer);
     this.prefixTimer = undefined;
@@ -1633,6 +1644,7 @@ export class ToolTwin {
       reason: "quit",
     });
     this.session.dispose();
+    await this.session.modelRuntime.dispose();
   }
 
   private nextId(): string {

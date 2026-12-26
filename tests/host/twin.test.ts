@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import * as fs from "node:fs";
+import * as http from "node:http";
+import type { AddressInfo } from "node:net";
 import * as path from "node:path";
 import { createModels } from "@earendil-works/pi-ai/models";
 import {
@@ -11,7 +13,13 @@ import {
   getCurrentSystemMessage,
   getCurrentTools,
 } from "@earendil-works/pi-ai/utils/transcript";
-import { hook, ToolTask, type ToolTaskInput } from "@earendil-works/pi-durable";
+import {
+  type ConversationId,
+  hook,
+  LiveDoc,
+  ToolTask,
+  type ToolTaskInput,
+} from "@earendil-works/pi-durable";
 import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
 import { CONTEXT } from "../../src/agents/context.js";
 import type { AgentService } from "../../src/agents/service.js";
@@ -29,6 +37,7 @@ import {
   TestParent,
   tempDir,
   testExtensions,
+  textOf,
   until,
 } from "../agents/helpers.js";
 
@@ -376,7 +385,7 @@ test("agents without codemode load the twin's script tools with tool_search", as
   expect(prompts[0]).toContain("- twin: The twin's tools");
 });
 
-test("codemode lists the twin's namespaces and describes them", async () => {
+test("codemode lists the twin's namespaces, describes them, and explains direct calls of their tools", async () => {
   const faux = fauxProvider();
   const models = createModels();
   models.setProvider(faux.provider);
@@ -391,12 +400,14 @@ test("codemode lists the twin's namespaces and describes them", async () => {
       const last = context.messages.at(-1);
       if (last?.role === "toolResult")
         return fauxAssistantMessage(
-          last.content
-            .map((block) => (block.type === "text" ? block.text : ""))
-            .join(""),
+          context.messages
+            .filter((message) => message.role === "toolResult")
+            .map((message) => textOf(message.content))
+            .join("\n"),
         );
       return fauxAssistantMessage(
         [
+          fauxToolCall("twin_ping", {}),
           fauxToolCall("codemode", {
             code: 'return await describeNamespace("twin")',
           }),
@@ -424,7 +435,8 @@ test("codemode lists the twin's namespaces and describes them", async () => {
   await service.wait(["a"]);
   const result = service.get("a")?.result?.text ?? "";
   expect(result).toContain("The twin's tools");
-  expect(result).toContain("twin_ping");
+  expect(result).toContain('"tools":["twin_ping","twin_data"]');
+  expect(result).toContain("call it from a codemode script");
   expect(prompts[0]).toContain("- twin: The twin's tools");
 });
 
@@ -3524,4 +3536,154 @@ test("resumed codemode script running an unjournaled api() after suspension sees
   services.push(after);
   await after.wait(["a"]);
   expect(after.get("a")?.result?.text).toContain("mcp__slow__ping");
+});
+
+test("a script with a timeout parks on a connecting server, and resumes after a restart with the servers it looks up", async () => {
+  const cwd = trackedTempDir("pi-agents-mcp-park-");
+  const storageDir = trackedTempDir("pi-agents-mcp-park-store-");
+  const script = mcpServerScript(cwd);
+  const holdFile = path.join(cwd, "hold");
+  fs.writeFileSync(holdFile, "");
+  const configure = (
+    slow: Record<string, string>,
+    other: Record<string, string>,
+  ) =>
+    writeProjectMcp(cwd, {
+      slow: { command: process.execPath, args: [script], env: slow },
+      other: { command: process.execPath, args: [script], env: other },
+    });
+  const open = async (twinStartupWaitMs: number) => {
+    const faux = fauxProvider();
+    const models = createModels();
+    models.setProvider(faux.provider);
+    faux.setResponses(
+      Array.from({ length: 4 }, () => (context) => {
+        const last = [...context.messages]
+          .reverse()
+          .find((message) => message.role !== "system");
+        return last?.role === "toolResult"
+          ? fauxAssistantMessage(textOf(last.content))
+          : fauxAssistantMessage(
+              [
+                fauxToolCall("codemode", {
+                  code: `// @options: {"timeout_ms": 60000}
+await tools.mcp.slow.ping({});
+return await api("mcp__other");`,
+                }),
+              ],
+              { stopReason: "toolUse" },
+            );
+      }),
+    );
+    const service = await openService({
+      cwd,
+      trusted: true,
+      twin: true,
+      twinStartupWaitMs,
+      storage: await jsonlStorage(storageDir),
+      models,
+    });
+    services.push(service);
+    return service;
+  };
+
+  configure({ INIT_HOLD_FILE: holdFile }, {});
+  const before = await open(100);
+  await before.spawnGraph({
+    agents: [
+      { name: "a", job: "park", cwd, model: MODEL, tools: ["codemode"] },
+    ],
+  });
+  const id = Number(before.get("a")?.id) as ConversationId;
+  const { harness } = hostOf(before).harness;
+  await until(async () => {
+    const live = await harness.snapshot(LiveDoc, id, CONTEXT);
+    return live?.tools?.[0]?.status === "waiting";
+  });
+  // The agent is still on its script.
+  await until(() => before.get("a")?.activity.tool === "codemode");
+  await closeService(before);
+  services = services.filter((service) => service !== before);
+
+  configure({}, { DELAY_MS: "300" });
+  const after = await open(5_000);
+  await after.wait(["a"]);
+  expect(after.get("a")?.result?.text).toContain("tools.mcp__other__ping");
+});
+
+test("the twin opens without asking for a default model, and closes once a login refresh is saved", async () => {
+  const agentDir = process.env.PI_CODING_AGENT_DIR ?? "";
+  let lookups = 0;
+  const refreshing = gate();
+  // Never answers catalog requests, and token requests after a while.
+  const gateway = http.createServer((request, response) => {
+    if (!request.url?.includes("token")) {
+      lookups += 1;
+      return;
+    }
+    refreshing.release();
+    setTimeout(() => {
+      response.setHeader("content-type", "application/json");
+      response.end(
+        JSON.stringify({
+          access_token: "new",
+          refresh_token: "rotated",
+          expires_in: 3600,
+        }),
+      );
+    }, 100);
+  });
+  await new Promise<void>((resolve) =>
+    gateway.listen(0, "127.0.0.1", () => resolve()),
+  );
+  try {
+    const origin = `http://127.0.0.1:${(gateway.address() as AddressInfo).port}`;
+    const authFile = path.join(agentDir, "auth.json");
+    fs.writeFileSync(
+      authFile,
+      JSON.stringify({
+        radius: {
+          type: "oauth",
+          access: "old",
+          refresh: "spent",
+          expires: 1,
+          gateway: origin,
+        },
+      }),
+    );
+    fs.writeFileSync(
+      path.join(agentDir, "models.json"),
+      JSON.stringify({
+        providers: {
+          radius: {
+            baseUrl: `${origin}/v1`,
+            oauth: "radius",
+            models: [{ id: "m", api: "pi-messages" }],
+          },
+        },
+      }),
+    );
+    const twin = await ToolTwin.open({
+      cwd: trackedTempDir(),
+      extensions: [],
+      trusted: false,
+      model: { provider: "radius", id: "m" },
+      onProblem: () => {},
+    });
+    expect(lookups).toBe(0);
+    const { modelRuntime } = (
+      twin as unknown as {
+        session: { modelRuntime: { getAuth(id: string): Promise<unknown> } };
+      }
+    ).session;
+    const auth = modelRuntime.getAuth("radius").catch(() => {});
+    await refreshing.promise;
+    await twin.close();
+    const saved = JSON.parse(fs.readFileSync(authFile, "utf8"));
+    expect(saved.radius.refresh).toBe("rotated");
+    await auth;
+  } finally {
+    gateway.closeAllConnections();
+    gateway.close();
+  }
 });

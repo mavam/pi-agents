@@ -219,7 +219,7 @@ export class SessionHost {
     const epoch = this.epoch;
     // Pi invalidates the context when it replaces the session, so read it
     // before waiting.
-    const { cwd, modelRegistry } = ctx;
+    const { cwd, model, modelRegistry } = ctx;
     const persistent = isPersistent(ctx);
     const trusted = this.trusted;
     const fallback = ctx.sessionManager.getSessionId();
@@ -319,6 +319,9 @@ export class SessionHost {
         twin: {
           extensions: twinExtensions.value,
           trusted,
+          ...(model
+            ? { model: { provider: model.provider, id: model.id } }
+            : {}),
           onProblem: (problem) => this.report(new Error(problem)),
           // The extensions spent it for this session, as if they ran in it.
           onUsage: (record) => this.appendUsage(record),

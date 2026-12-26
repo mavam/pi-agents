@@ -16,6 +16,7 @@ import {
   type Harness,
   InboxDoc,
   type TaskId,
+  type WithdrawnInput,
 } from "@earendil-works/pi-durable";
 import { CONTEXT, contextFor, conversationId, taskId } from "./context.js";
 import {
@@ -29,7 +30,7 @@ import { describeReport, type HarnessReport } from "./failures.js";
 import { GroupEnded, groupKey } from "./graphs.js";
 import { userInput } from "./inputs.js";
 import { MessageLog } from "./message-log.js";
-import { queuedMessages } from "./messaging.js";
+import { droppedMessages } from "./messaging.js";
 import {
   obligationsOf,
   RESULTS_ENTRY,
@@ -586,10 +587,7 @@ export class AgentService {
         throw new AgentError(
           `${info.name} waits for the agents its job needs and hasn't started; message it once it works`,
         );
-      dropped = queuedMessages(
-        await this.harness.snapshot(InboxDoc, conversationId(info.id), CONTEXT),
-      );
-      await conversation.abort(CONTEXT);
+      dropped = droppedMessages(await this.abortAgent(info.id));
       await this.store.request(info.id, info.name, request, true);
     });
     await this.refresh(this.projection.withHelpers([info.id]));
@@ -665,20 +663,25 @@ export class AgentService {
     });
   }
 
-  /** Abort the agent's current work and withdraw its queued messages. */
-  async interrupt(nameOrId: string): Promise<void> {
+  /** Abort the agent's current work and withdraw its queued messages, which
+   * it returns for their sender. */
+  async interrupt(nameOrId: string): Promise<readonly WithdrawnInput[]> {
     const info = this.require(nameOrId);
-    await this.extensions.hub.turn(info.id, () =>
+    const withdrawn = await this.extensions.hub.turn(info.id, () =>
       this.abortInterrupted(info.id),
     );
     await this.refresh(this.projection.withHelpers([info.id]));
+    return withdrawn;
   }
 
   /** Abort the agent's work and record the interrupt's watermark. Under
    * its turn, so results never land between the abort and the watermark. */
-  private async abortInterrupted(agentId: string): Promise<void> {
-    await this.abortAgent(agentId);
+  private async abortInterrupted(
+    agentId: string,
+  ): Promise<readonly WithdrawnInput[]> {
+    const withdrawn = await this.abortAgent(agentId);
     await this.store.markInterrupted(agentId);
+    return withdrawn;
   }
 
   /**
@@ -738,12 +741,17 @@ export class AgentService {
     await this.reconcile();
   }
 
-  private async abortAgent(agentId: string): Promise<void> {
-    const conversation = await this.harness.conversation(
-      conversationId(agentId),
-      CONTEXT,
+  /** Abort the agent's work; returns its queued inputs that this withdrew,
+   * read in the same commit, so none that arrived meanwhile is missed. */
+  private async abortAgent(
+    agentId: string,
+  ): Promise<readonly WithdrawnInput[]> {
+    const id = conversationId(agentId);
+    const conversation = await this.harness.conversation(id, CONTEXT);
+    const aborted = await conversation?.abort(CONTEXT);
+    return (aborted?.withdrawn ?? []).filter(
+      (item) => item.conversationId === id,
     );
-    await conversation?.abort(CONTEXT);
   }
 
   /**

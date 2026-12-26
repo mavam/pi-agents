@@ -40,6 +40,7 @@ import { GraphTask, NodeTask } from "../agents/graphs.js";
 import type { AgentHooks } from "../hooks.js";
 import { ExecutionEnvs } from "./harness-setup.js";
 import { AgentRequestHooks, type HookReporter } from "./hooks.js";
+import { trackProviderSessions } from "./provider-sessions.js";
 import { ToolTwin, twinWanted } from "./twin.js";
 import {
   reachForToolCall,
@@ -325,11 +326,16 @@ export async function openAgentHarness(
   const registry = createRegistry();
   installAgentExtensions(registry, options.extensions);
   const envs = new ExecutionEnvs(options.cwd);
+  const providers = trackProviderSessions(options.models);
+  const closeProviders = () =>
+    providers.close((error) =>
+      options.onReport?.({ error, kind: "host_error", callback: "models" }),
+    );
   const requests = options.lifecycle?.hooks.some(
     (hook) => hook.onAgentRequest || hook.onAgentResponse,
   )
     ? new AgentRequestHooks(
-        options.models,
+        providers.models,
         options.lifecycle.sessionId,
         options.lifecycle.hooks,
         options.lifecycle.report,
@@ -356,7 +362,7 @@ export async function openAgentHarness(
     harness = await Harness.open(
       options.storage,
       {
-        models: requests?.models ?? options.models,
+        models: requests?.models ?? providers.models,
         identity: options.identity,
         registry,
         // Read at each use, so getters of the given settings are too.
@@ -393,6 +399,7 @@ export async function openAgentHarness(
         try {
           await opened.close(CONTEXT);
         } finally {
+          closeProviders();
           unobserve?.();
           try {
             await envs.cleanup(CONTEXT);
@@ -411,6 +418,7 @@ export async function openAgentHarness(
     try {
       await harness?.close(CONTEXT);
     } finally {
+      closeProviders();
       unobserve?.();
       try {
         await envs.cleanup(CONTEXT);

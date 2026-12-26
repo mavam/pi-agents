@@ -1,9 +1,10 @@
-# Future Trajectory: `coding-agent`, `pi-durable`, and `p4`
+# Future Trajectory: `coding-agent`, `pi-durable`, and Pi Roam
 
 Living strategy reference for tracking upstream
 [`earendil-works/pi`](https://github.com/earendil-works/pi) across Pi releases,
 guiding maintenance of the `coding-agent` bridge, and refining how `pi-agents`
-evolves alongside `p4`. Update the [Release Log](#release-log) and refine the
+evolves alongside Pi Roam (`apps/roam`, called `p4` until `2026-12-21`).
+Update the [Release Log](#release-log) and refine the
 [Expectations & Open Questions](#expectations--open-questions) on every Pi
 release.
 
@@ -13,93 +14,118 @@ release.
   `ExtensionFactory`. The `coding-agent` <-> `pi-durable` bridge (including
   the headless tool twin in `src/host/twin*.ts`) remains necessary for as long
   as `pi-agents` runs inside `coding-agent`.
-- **`apps/p4`** (`@earendil-works/p4`, started as a verbatim copy of `p3`'s
-  base in `614cf8d33` on `2026-11-30` and replaced `apps/p3` / Pi Roam on
-  `2026-12-04`) is upstream's durable platform on `Chord v2` + `pi-durable`:
-  one server per person, one `pi-durable` worker process per session,
-  workspace/thing/tick permissions, built-in `codemode` and image fitting,
-  server-owned and file-based MCP (`plugins/mcp`), instructions, skills,
-  templates, named subagents, Files, terminals, SSH/Radius machines, `@` mentions,
-  multi-author inputs (`InputAuthor`), web + desktop WebView shells
-  (`apps/p4-mac`, `apps/p4-windows`), and hot-reloading three-facet plugins
-  (`@earendil-works/p4/v1`, still private `0.0.1` and actively evolving).
-- **`apps/p2`** remains in-tree as the older proving ground (TUI, native
-  Durable MCP, subagents, codemode); `p4` is the active successor.
+- **Pi Roam (`apps/roam`)** is upstream's durable platform on Chord and
+  `pi-durable`: one server per person, one `pi-durable` worker process per
+  session, workspace/thing/tick permissions, web and desktop apps, and
+  built-in plugins for the coding app, MCP, prompts, subagents, terminals,
+  machines, and more. `a5c7226935` renamed it from `apps/p4` (`ERNDL-1192`),
+  and it was announced as a
+  [public alpha](https://earendil.com/posts/pi-roam/) the same day,
+  `2026-12-21`. `@earendil-works/pi-roam` is public on npm, versioned with
+  Pi, and plugins import its API from `@earendil-works/pi-roam/v1/...`.
+- **Roam doesn't replace the CLI.** The announcement says so, and that Roam
+  has no good terminal interface yet, though one is intended "further down
+  the line".
+- **`apps/p2`**, the older proving ground, was removed in `0fee867b55`
+  (`2026-12-24`).
 
-## How `pi-agents` Could Work With `p4`
+## How `pi-agents` Could Work With Roam
 
-### Build on native subagents, not a second registry
+### Recommendation: don't port, try Roam's subagents first
 
-All four [readiness gates](#2-p4-readiness-gates) are met. A small plugin
-prototype makes sense now; a wholesale port does not. Keep `coding-agent` as
-the CLI/TUI host. A terminal pane in a web app is not a Pi TUI. If `p4`
-becomes the daily driver, reconsider maintaining both hosts.
+Recommended to Matthias on `2026-12-26`; he has not decided on a plugin.
 
-- **Reuse** `plugins/subagents` (`ERNDL-1631`). The single `subagent` tool
-  manages named, persistent conversations, including model, location, tools,
-  archive and restore. It supports `context: "fresh" | "fork"`, messages to
-  main or siblings, and reports back to the sender. In scripts, `wait: true`
-  on spawn/send returns the answer instead of reporting it, `once: true` on
-  spawn also archives the agent, and `schema` on either kind of waiting
-  spawn gives it a `reply` tool. `Promise.all` over those calls covers
-  ordinary fan-out and a script can merge the answers itself.
-- **Prototype the difference:** declarative `after` edges, `failFast` or
-  `allSettled` with one durable, merged group delivery, and a live graph
-  view. Verify a restart mid-graph doesn't duplicate or lose results.
-  Native spawning is main-only; bounded recursive spawning (depth cap and
-  non-replenishing child budget), reusable agent profiles, and `interrupt`
-  with a replacement message also remain distinct. Don't assume a sequence
-  of native stop and send calls has the same queue semantics.
-- **Leave the CLI bridge behind on `p4`.** The session worker already
-  supplies Durable, models, environments, prompts, MCP, image fitting,
-  `codemode`, and native conversation transcripts. The twin, session locks,
-  storage, retention, and terminal views stay with `coding-agent`.
+1. Don't port `pi-agents` as a whole. Keep `coding-agent` as its host for
+   terminal users.
+2. Use Roam's built-in subagents on real work first.
+3. If they fall short, prototype a small separate plugin in `roam/` in this
+   repository, limited to what they lack: `after`, stop on failure, one
+   merged result, and a graph pane.
 
-### A thin plugin to try
+### What Roam's subagents cover
 
-- **Server:** declare an inheritable orchestration toolset and profiles as
-  things with workspace permissions, following `SubagentToolsKind` and
-  `InstructionsKind`. Use the existing session agent thing for membership.
-- **Worker:** use `thingHarness` and `SessionHarness` from `/v1/worker/harness`
-  to add graph tasks and tools. First test how to consume native subagent
-  results without also sending individual reports. The `/v1/subagents`
-  contract exposes the tools kind, not its private carrier tasks.
-- **Web:** add a graph pane via `SessionParts` / `sidePart()` and tool cards
-  via `toolCard` (`/v1/web/transcript`); open an agent's own conversation
-  via the native subagents UI (`/v1/web/subagents`).
+`plugins/subagents` (`ERNDL-1631`) gives scripts one tool per action in the
+namespace `pi__subagents__tools`: `spawn`, `send`, `answer`, `update`,
+`stop`, and `list`. Subagents need code mode.
 
-Keep `src/agents/` free of direct `coding-agent` or `p4` imports (note
-`tests/architecture.test.ts` currently enforces the inverse boundary — only
+- **Covered:** named, persistent agents with their own model, location, and
+  tools; `context: "fresh" | "fork"`; messages to the main agent and between
+  siblings; and reports back to the sender. In scripts, `wait: true` returns
+  the answer, `once: true` also archives the agent, and `schema` asks for a
+  structured answer. `Promise.all` covers fan-out.
+- **Missing:** background graphs with `after`, stop on failure, and one
+  merged result; agents that start agents (only the main agent spawns);
+  interrupting with a replacement message; and built-in profiles.
+- **`after` as a script isn't durable.** A script can await one `wait: true`
+  spawn before the next, but it keeps the main agent's turn busy until it
+  ends, and it doesn't survive a restart. `waitFor()` in `tool.ts` waits
+  with `api.waitForTask()`, which doesn't park the call, so code mode
+  doesn't park either. `spawn` also declares no `replay`, so recovery ends
+  the call with "was interrupted and may have partially run" and the script
+  fails, while the subagent works on. This comes from reading Roam's source
+  and from running the same tool shape on `pi-durable` `1.12.0`; nobody has
+  run it in Roam. It would change if `spawn` parked on its carrier task, so
+  check that on every release.
+
+### What third-party plugins show
+
+- **`pi-offload-roam` `0.8.0`** (JohnnyTheTank/pi-offload, `2026-12-23`) runs
+  durable background agents of its own through the public `/v1` API. It
+  registers them with `AgentKind.addAgent`, so they appear in Roam's
+  subagent list, and submits work through its own tasks instead of the
+  built-in spawn. Its engine is shared between hosts: the host passes in its
+  `pi-durable` module. That makes a graph plugin feasible without private
+  imports.
+- **`pi-roam-power-pack` `0.1.1`** has a `fusion` plugin that adds role
+  profiles on top of the built-in subagents by resolving them into spawn
+  parameters.
+
+### A thin plugin, if one is needed
+
+- **Server:** an inheritable tools kind with workspace permissions, following
+  `SubagentToolsKind`. Use the existing session agent thing for membership.
+- **Worker:** graph tasks and tools through `thingHarness` and
+  `SessionHarness` (`/v1/worker/harness`). Submit agents' work from its own
+  tasks, as `pi-offload-roam` does, so no individual reports are sent beside
+  the merged one. Verify that a restart mid-graph neither duplicates nor
+  loses results.
+- **Web:** a graph pane via `SessionParts` / `sidePart()` and tool cards via
+  `toolCard` (`/v1/web/transcript`).
+
+The session worker already supplies Durable, models, environments, prompts,
+MCP, image fitting, `codemode`, and transcripts. The twin, session locks,
+storage, retention, and terminal views stay with `coding-agent`.
+
+To share `src/agents/` between hosts, first decouple
+`src/agents/extensions.ts`, `creation.ts`, `projection.ts`, and
+`spawn-support.ts` from `../host/{tools,prompt,twin-tools,working}.js`, since
+`tools.ts` and `prompt.ts` import `@earendil-works/pi-coding-agent`. Keep
+`src/agents/` free of direct `coding-agent` or Roam imports
+(`tests/architecture.test.ts` enforces only the inverse boundary: just
 `src/host/`, `src/agents/`, and `src/ui/attach.ts` may import `pi-durable`).
-As prep work before porting to `p4`, decouple `src/agents/extensions.ts`,
-`creation.ts`, `projection.ts`, and `spawn-support.ts` from
-`../host/{tools,prompt,twin-tools,working}.js`, since `tools.ts` and
-`prompt.ts` import `@earendil-works/pi-coding-agent`.
 
-### Concrete `p4` constraints to design around
+### Concrete Roam constraints to design around
 
-- **One public API:** `ERNDL-1704` removed the internal tier. Built-ins and
-  external plugins import the same `/v1/<plugin>` and `/v1/<facet>/<plugin>`
-  contracts. The package is still private `0.0.1`; test against a pinned
-  checkout, not a presumed stable SDK.
-- **One registry and settings writer:** `AgentKind.addAgent`
-  (`/v1/sessions`) replaces the base-internal `pi.sessions.subagents`
-  registry. If creating a conversation directly, follow the native order:
-  commit the anchor and conversation, register its name and initial choices
-  (agents only, Configure tick), then wait until the worker applies the
-  settings before submitting. Account for orphan cleanup if registration
-  fails. Change the model, location and tools through `AgentKind`, not
+- **One public API:** built-ins and external plugins import the same
+  `/v1/<plugin>` and `/v1/<facet>/<plugin>` contracts (`ERNDL-1704`). It is
+  published, but the product is an alpha: pin the version in tests.
+- **One registry and settings writer:** register agents with
+  `AgentKind.addAgent` (`/v1/sessions`). If creating a conversation directly,
+  follow the native order: commit the anchor and conversation, register its
+  name and initial choices (agents only), then wait until the worker applies
+  the settings before submitting. Account for orphan cleanup if registration
+  fails. Change the model, location, and tools through `AgentKind`, not
   `Durable.configure()`, which server settings can overwrite.
 - **Native sender attribution:** `InputAuthor` (`/v1/harness`) identifies
-  messages between agents as `conversation` and reports as `subagent` with
-  `outcome: "answered" | "failed" | "stopped"`. Prefer native attribution
-  over parsing `<sender>` text.
-- **Per-session boundary:** `p4` forbids one session's worker from reaching
-  another session's worker (`SessionAccess`), which matches `pi-agents`'s
-  current per-session scope; cross-session orchestration waits on upstream
-  coordinator routing.
-- **Runtime floor:** `p4` currently requires POSIX and Node `>=26.3.1`
-  (Windows is deferred pending a local-user socket boundary).
+  messages between agents as `conversation`, reports as `subagent` with
+  `outcome: "answered" | "failed" | "stopped"`, and messages from another
+  session's agent as `agent`. Prefer it over parsing `<sender>` text.
+- **Across sessions:** the `agent-to-agent` plugin (`ERNDL-726`,
+  `2026-12-20`) lets the main agents of different sessions message, ask, and
+  stop each other, within limits set per place and by each session's inbox.
+  Subagents don't get these tools. `pi-agents` stays within one session.
+- **Runtime floor:** Node `>=26.15.1`. Windows is in progress
+  (`ERNDL-1059`).
 
 ## Maintenance Posture While on `coding-agent`
 
@@ -114,22 +140,24 @@ As prep work before porting to `p4`, decouple `src/agents/extensions.ts`,
   (e.g., `createNodePiImages()`, `decodePrintableKey()`, and
   `pi.appendUsage()`).
 - Keep tracking `@earendil-works/pi-durable` releases so `src/agents/` stays
-  aligned with `p4`'s substrate.
+  aligned with Roam's substrate.
 
 ## Expectations & Open Questions
 
 Revisit and refine these assumptions on every Pi release:
 
-| Question | Current expectation (`2026-12-12`) | What would change our plan |
+| Question | Current expectation (`2026-12-26`) | What would change our plan |
 |---|---|---|
-| **Built-in `p4` subagents (`ERNDL-1631`)** | Named persistent agents, peer messaging, fresh/fork context, script `wait`/`once` fan-out and `schema`/`reply` output are native. Only main spawns. | If native graphs gain `after`, group policies and merged delivery, reassess whether profiles, recursive budgets and `interrupt` alone justify a plugin. |
-| **External plugin access** | `AgentKind.addAgent` and the unified `/v1` contracts (`ERNDL-1704`) remove the old registry blocker. The package is private `0.0.1`. | Prototype graph delivery now. Check whether public calls suffice across restarts without importing carrier internals; wait for API stability before a full port. |
-| **`p4` terminal / TUI** | Web and macOS meet the daily-driver gate. Ghostty WASM terminals run shells in a pane, not a CLI TUI. Windows still has a stand-in. | Keep `coding-agent` for terminal users until `p4` ships a TUI or replaces CLI use. |
-| **Native MCP in `p4`** | Server-owned HTTP/stdio and `mcp.json` stdio servers use `mcp__<server>__<tool>` and pending namespaces. No twin needed there. | Revisit the CLI twin only if `coding-agent` exposes its own tools to durable workers. |
-| **Prompt & skills in `p4`** | `SkillsKind` (`ERNDL-1702`) and `TemplatesKind` (`ERNDL-1717`) join instructions and watched project files. Gate 1 is met. | A native agent profile kind could eliminate custom profile support on `p4`. |
+| **Built-in Roam subagents (`ERNDL-1631`)** | Named persistent agents, peer messages, fresh/fork context, and script `wait` / `once` / `schema`. Only the main agent spawns. A script that waits for them fails after a restart. | If waiting spawns park, or graphs gain `after`, stop on failure, and one merged result, a plugin has little left to add. |
+| **A Roam plugin** | Recommended only after trying the built-in subagents on real work. Not decided. | Real use that misses `after`, stop on failure, or the merged result. |
+| **External plugin access** | Public package and `/v1` API since `2026-12-21`. `pi-offload-roam` proves durable background agents work from outside. | Breaking `/v1` changes during the alpha. |
+| **Roam in the terminal** | No good terminal interface yet; intended later. | Keep `coding-agent` until Roam ships one or replaces CLI use. |
+| **Agents across sessions** | `agent-to-agent` lets main agents of different sessions message, ask, and stop each other. | If users want `pi-agents` to reach other sessions in the CLI, which has no counterpart. |
+| **Native MCP in Roam** | Server-owned HTTP/stdio and `mcp.json` servers with pending namespaces. No twin needed there. | Revisit the CLI twin only if `coding-agent` exposes its own tools to durable workers. |
+| **Prompt & skills in Roam** | Instructions, `SkillsKind` (`ERNDL-1702`), and `TemplatesKind` (`ERNDL-1717`). No profiles. | A native agent profile kind would make our profiles unnecessary there. |
 | **Sleeping workers & waker (`ERNDL-1414`)** | Still planned: workers stay alive through Durable sleeps. | A server-side waker would let parked graphs hibernate. |
 | **Subagent usage in `coding-agent` (`pi.appendUsage()`)** | Session totals include model usage and twin extensions' usage (`#140`). `UsageDoc.tools` still keys usage by tool, not model, so codemode model-tool spend stays panel-only. | Include it once Durable records model identity or Pi accepts model-less usage. |
-| **Codemode parity** | In `1.10.0`, Durable waits on pending calls but not discovery globals. `packages/durable/src/codemode/models.ts` still omits `sessionId` on `classify()` / `generateImages()` and the third `{ aspectRatio, size }` argument for images. | Retire discovery waits once Durable implements them. Check model-tool forwarding on each upgrade. |
+| **Codemode parity** | In `1.12.0`, Durable waits on pending calls but not discovery globals. `packages/durable/src/codemode/models.ts` still omits `sessionId` on `classify()` / `generateImages()` and the third `{ aspectRatio, size }` argument for images. | Retire discovery waits once Durable implements them. Check model-tool forwarding on each upgrade. |
 
 ## Upstream Status Check
 
@@ -148,12 +176,13 @@ is stale).
   `beforeProviderRequest` covering compaction with error propagation,
   multi-namespace extensions, storage or image-processor upgrades).
 
-### 2. `p4` readiness gates
+### 2. Roam readiness gates
 
-Inspect `apps/p4/plugins/`, `apps/p4/README.md`, `apps/p4/docs/harness.md`,
-`apps/p4/docs/sessions.md`, `planned` markers in `apps/p4/docs/target-api.md`,
-and recent headings at the end of `apps/p4/docs/things-decisions.md`. Score
-these four gates:
+Inspect `apps/roam/plugins/` (above all `subagents/README.md` and `tool.ts`,
+and `agent-to-agent/README.md`), `apps/roam/README.md`,
+`apps/roam/docs/{harness,sessions,writing-plugins}.md`, `planned` markers in
+`apps/roam/docs/target-api.md`, and recent headings at the end of
+`apps/roam/docs/things-decisions.md`. Score these four gates:
 
 1. **Core harness & prompts:** worker Durable harness, models, coding tools,
    and `prompt` (instructions/skills) plugins exist.
@@ -161,11 +190,11 @@ these four gates:
    real coding workflows.
 3. **Native subagents & codemode:** compare `plugins/subagents` (`ERNDL-1631`)
    and script fan-out against declarative graphs, delivery policies, recursive
-   budgets, profiles, and interruption. Check external access through
-   `AgentKind.addAgent` and the per-plugin contracts.
+   budgets, profiles, and interruption. Check whether waiting spawns park,
+   and external access through `AgentKind.addAgent`.
 4. **Native MCP & user plugins:** server-owned MCP plugin exists and external
    plugins can contribute Durable tools, tasks, and views via
-   `@earendil-works/p4/v1`.
+   `@earendil-works/pi-roam/v1`.
 
 ### 3. `coding-agent`, `pi-ai`, `pi-mcp`, `pi-codemode`, and `pi-tui` delta
 
@@ -180,8 +209,13 @@ these four gates:
   `src/host/twin.ts`, `reachForToolCall()`, `isDeclarableInputSchema()`, and
   `summary()` in `src/host/twin-tools.ts`, `resolveModelPattern()` in
   `src/catalog/models.ts`, `CODEMODE_PROMPT` in
-  `src/host/tools.ts`, and `printableText()` in `src/ui/stream.ts` (mirrors
-  `Input.handleInput`).
+  `src/host/tools.ts`, `harnessIdentity()` in `src/host/harness-setup.ts`
+  (mirrors `getClientIdentity()`), and `printableText()` in
+  `src/ui/stream.ts` (mirrors `Input.handleInput`).
+- `createToolsExtension()` rebuilds Durable's codemode extension from its
+  parts. Check that it still passes on every part that extension has.
+- Changelogs leave out what upstream considers internal, such as the client
+  token of `1.11.0`. Diff the mirrored files between the release tags too.
 - Before writing a release changelog entry, verify every user-facing claim
   directly against the installed `node_modules/@earendil-works/*` packages
   (confirming the behavior actually reaches `pi-durable` agents, not just
@@ -193,16 +227,60 @@ Cover five points:
 
 1. **`pi-durable` status:** version delta, breaking changes, and whether an
    upgrade PR is warranted.
-2. **`p4` readiness:** `X/4` gates met, what landed since the latest entry in
+2. **Roam readiness:** `X/4` gates met, what landed since the latest entry in
    the [Release Log](#release-log), and any subagent or plugin API changes.
 3. **Expectations refined:** which rows in
    [Expectations & Open Questions](#expectations--open-questions) changed.
-4. **Port decision:** whether it is time to prototype `pi-agents`'s DAG +
-   messaging UX as a `p4` plugin.
+4. **Plugin decision:** whether real use of Roam's subagents justifies a
+   graph plugin.
 5. **`coding-agent` shim & unlocks:** any breakage, maintenance needed, or
    newly unlocked extension features.
 
 ## Release Log
+
+Entries before `2026-12-21` call Roam by its earlier names, `p3` and `p4`.
+
+### 2026-12-25 — Pi `1.11.0` and `1.12.0` (`v1.11.0` at `968e93846b` on `2026-12-21`, `v1.12.0` at `145f6b3a1f`; `main` inspected at `99807607b` on `2026-12-26`)
+
+- **`pi-agents`:** `v0.47.0` + the Pi `1.10.0` and `1.12.0` upgrades, to be
+  released together. Users go from `pi-durable` `1.9.0` to `1.12.0`.
+- **`packages/durable` (`1.10.0` → `1.12.0`):**
+  - Compaction summaries set no `maxTokens` (`#13546`). Nothing of ours sets
+    one. A compaction interrupted under an older version retries without it.
+  - Codemode parks while a script waits only on parked nested calls. For us
+    these are calls to MCP servers that still connect; `agent_wait` isn't
+    callable from scripts. `createToolsExtension()` now passes on codemode's
+    `tasks` (the deadline of a parked script with `timeout_ms`) and `hooks`
+    (how to reach script-only tools). Views count a parked tool as the
+    current one, which also fixed the attach view's status for `agent_wait`.
+    Recovery also waits for servers that parked scripts look up.
+  - `Conversation.abort()` returns the inputs it withdrew. Interrupts use
+    them instead of reading the inbox before the abort.
+  - No stored version changed after `1.10.0`: storage from `1.9.0` and
+    `1.10.0` opens and resumes. `CODEMODE_MODULE_VERSION` stays 3, so only scripts from before
+    `1.10.0` can't resume.
+- **CLI bridge:**
+  - Pi's client identity gained `client: "pi-coding-agent"`, sent only to
+    `pi.dev` services. Durable's default is `pi-durable`, so
+    `harnessIdentity()` sets Pi's. No changelog mentions it.
+  - `findInitialModel()` asks providers with `getDefaultModelId` (Radius) for
+    a default over the network, for up to five seconds. The twin passes the
+    session's model, so it never does.
+  - Closing the twin disposes its model runtime (`ModelRuntime.dispose()`),
+    which waits until refreshed logins are saved.
+  - Pi disposes the parent's model runtime only after `session_shutdown`,
+    when our harness has closed.
+- **Roam: 4/4 gates met**, as before. Renamed from `apps/p4` and released as
+  a public alpha. 44 built-in plugins, adding `agent-to-agent`, `canvas`,
+  `context`, `git`, `html-widgets`, `model-tools`, `onboarding`, `ports`,
+  `search`, and others. Subagent tools are split into one per action behind
+  code mode. `apps/p2` is gone.
+- **Decision:** upgrade to `1.12.0`. A Roam plugin is recommended only after
+  trying the built-in subagents, and not decided.
+- **Worth adopting later:** `onRunEnd` for run-end bookkeeping,
+  `ToolRegistration.subject` for `agent_spawn` and `agent_send` in scripts'
+  call lists, `MarkdownTheme.resolveLink` for clickable file links in agent
+  results, and one twin extension with several namespaces.
 
 ### 2026-12-11 — Pi `1.10.0` (tag `v1.10.0` at `23b38e60d`; `main` inspected at `8d3d0b452` on `2026-12-12`)
 

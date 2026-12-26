@@ -3611,10 +3611,11 @@ return await api("mcp__other");`,
   expect(after.get("a")?.result?.text).toContain("tools.mcp__other__ping");
 });
 
-test("the twin opens without asking for a default model, and closes once a login refresh is saved", async () => {
+test("the twin has the session's model without asking for a default, and closes once a login refresh is saved or takes too long", async () => {
   const agentDir = process.env.PI_CODING_AGENT_DIR ?? "";
   let lookups = 0;
-  const refreshing = gate();
+  let answers = true;
+  let refreshing = gate();
   // Never answers catalog requests, and token requests after a while.
   const gateway = http.createServer((request, response) => {
     if (!request.url?.includes("token")) {
@@ -3622,6 +3623,7 @@ test("the twin opens without asking for a default model, and closes once a login
       return;
     }
     refreshing.release();
+    if (!answers) return;
     setTimeout(() => {
       response.setHeader("content-type", "application/json");
       response.end(
@@ -3663,25 +3665,44 @@ test("the twin opens without asking for a default model, and closes once a login
         },
       }),
     );
-    const twin = await ToolTwin.open({
-      cwd: trackedTempDir(),
-      extensions: [],
-      trusted: false,
-      model: { provider: "radius", id: "m" },
-      onProblem: () => {},
-    });
-    expect(lookups).toBe(0);
-    const { modelRuntime } = (
-      twin as unknown as {
-        session: { modelRuntime: { getAuth(id: string): Promise<unknown> } };
-      }
-    ).session;
-    const auth = modelRuntime.getAuth("radius").catch(() => {});
-    await refreshing.promise;
-    await twin.close();
+    // A provider that only the session has, such as one of an extension.
+    const model = fauxProvider().getModel();
+    const problems: string[] = [];
+    const closeWhileRefreshing = async (loginWaitMs?: number) => {
+      refreshing = gate();
+      const twin = await ToolTwin.open({
+        cwd: trackedTempDir(),
+        extensions: [],
+        trusted: false,
+        model,
+        onProblem: (problem) => problems.push(problem),
+        ...(loginWaitMs === undefined ? {} : { loginWaitMs }),
+      });
+      const { session } = twin as unknown as {
+        session: {
+          model: unknown;
+          modelRuntime: { getAuth(id: string): Promise<unknown> };
+        };
+      };
+      expect(session.model).toMatchObject({
+        provider: model.provider,
+        id: model.id,
+      });
+      void session.modelRuntime.getAuth("radius").catch(() => {});
+      await refreshing.promise;
+      await twin.close();
+    };
+    const spent = fs.readFileSync(authFile, "utf8");
+    await closeWhileRefreshing();
     const saved = JSON.parse(fs.readFileSync(authFile, "utf8"));
     expect(saved.radius.refresh).toBe("rotated");
-    await auth;
+    expect(problems).toEqual([]);
+
+    fs.writeFileSync(authFile, spent);
+    answers = false;
+    await closeWhileRefreshing(50);
+    expect(problems).toHaveLength(1);
+    expect(lookups).toBe(0);
   } finally {
     gateway.closeAllConnections();
     gateway.close();

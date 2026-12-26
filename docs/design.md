@@ -300,7 +300,9 @@ paid for it, and the twin's session keeps nothing, so it reaches the
 user's session as the extension records it, as if the extension ran
 there. Its extensions see the user's model as the session's. Closing the
 twin waits until logins it is refreshing are saved, since a provider
-accepts a refresh token only once. Usage a tool returns with its result
+accepts a refresh token only once, but not for a refresh that outlasts
+Pi's own limit: a provider that never answers must not keep the user from
+quitting or switching sessions. Usage a tool returns with its result
 belongs to the call, like that of any tool: it counts toward the calling
 agent's usage.
 

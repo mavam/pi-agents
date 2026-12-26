@@ -264,10 +264,11 @@ Entries before `2026-12-21` call Roam by its earlier names, `p3` and `p4`.
     `pi.dev` services. Durable's default is `pi-durable`, so
     `harnessIdentity()` sets Pi's. No changelog mentions it.
   - `findInitialModel()` asks providers with `getDefaultModelId` (Radius) for
-    a default over the network, for up to five seconds. The twin passes the
-    session's model, so it never does.
+    a default over the network, for up to five seconds. The twin gets the
+    session's model, so it asks only when the session has none.
   - Closing the twin disposes its model runtime (`ModelRuntime.dispose()`),
-    which waits until refreshed logins are saved.
+    which waits until refreshed logins are saved. That wait has no limit,
+    so the twin gives up a second after Pi's 15-second limit for a refresh.
   - Pi disposes the parent's model runtime only after `session_shutdown`,
     when our harness has closed.
 - **Roam: 4/4 gates met**, as before. Renamed from `apps/p4` and released as

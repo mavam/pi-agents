@@ -3665,8 +3665,7 @@ test("the twin has the session's model without asking for a default, and closes 
         },
       }),
     );
-    // A provider that only the session has, such as one of an extension.
-    const model = fauxProvider().getModel();
+    const model = { provider: "radius", id: "m" };
     const problems: string[] = [];
     const closeWhileRefreshing = async (loginWaitMs?: number) => {
       refreshing = gate();
@@ -3684,9 +3683,10 @@ test("the twin has the session's model without asking for a default, and closes 
           modelRuntime: { getAuth(id: string): Promise<unknown> };
         };
       };
+      // From the twin's own configuration, which its credentials are for.
       expect(session.model).toMatchObject({
-        provider: model.provider,
-        id: model.id,
+        ...model,
+        baseUrl: `${origin}/v1`,
       });
       void session.modelRuntime.getAuth("radius").catch(() => {});
       await refreshing.promise;

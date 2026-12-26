@@ -265,7 +265,10 @@ Entries before `2026-12-21` call Roam by its earlier names, `p3` and `p4`.
     `harnessIdentity()` sets Pi's. No changelog mentions it.
   - `findInitialModel()` asks providers with `getDefaultModelId` (Radius) for
     a default over the network, for up to five seconds. The twin gets the
-    session's model, so it asks only when the session has none.
+    name of the session's model as its default, so it asks only when it
+    can't resolve that one, such as a model of an extension that isn't
+    shared. Never hand it the session's model object: its endpoint may not
+    be the one that the twin's credentials are for.
   - Closing the twin disposes its model runtime (`ModelRuntime.dispose()`),
     which waits until refreshed logins are saved. That wait has no limit,
     so the twin gives up a second after Pi's 15-second limit for a refresh.

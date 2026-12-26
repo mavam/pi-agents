@@ -10,13 +10,7 @@
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
-import type {
-  Api,
-  ClientIdentity,
-  Model,
-  Models,
-  ToolCall,
-} from "@earendil-works/pi-ai";
+import type { ClientIdentity, Models, ToolCall } from "@earendil-works/pi-ai";
 import type { UsageRecord } from "@earendil-works/pi-coding-agent";
 import {
   type Conversation,
@@ -82,7 +76,7 @@ export interface AgentHarnessOptions {
     /** Whether the session trusts its project. */
     trusted: boolean;
     /** The session's model, which the twin's extensions see as theirs. */
-    model?: Model<Api>;
+    model?: { provider: string; id: string };
     onProblem: (message: string) => void;
     /** How long to wait for a connecting MCP server when needed. */
     startupWaitMs?: number;

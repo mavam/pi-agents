@@ -319,7 +319,9 @@ export class SessionHost {
         twin: {
           extensions: twinExtensions.value,
           trusted,
-          ...(model ? { model } : {}),
+          ...(model
+            ? { model: { provider: model.provider, id: model.id } }
+            : {}),
           onProblem: (problem) => this.report(new Error(problem)),
           // The extensions spent it for this session, as if they ran in it.
           onUsage: (record) => this.appendUsage(record),

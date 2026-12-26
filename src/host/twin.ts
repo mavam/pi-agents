@@ -13,7 +13,6 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { Api, Model } from "@earendil-works/pi-ai";
 import {
   createAgentSession,
   createMcpExtension,
@@ -114,8 +113,10 @@ export interface ToolTwinOptions {
   /** Whether the session trusts its project: only then do the project's
    * `mcp.json` and installed packages count, as in Pi. */
   trusted: boolean;
-  /** The session's model, which the extensions see as the twin's. */
-  model?: Model<Api>;
+  /** The session's model, which the extensions see as the twin's if the
+   * twin has it too. Only its name: the session's model object can hold an
+   * endpoint that the twin's credentials aren't for. */
+  model?: { provider: string; id: string };
   /** A problem the user should know about; the twin keeps working. */
   onProblem: (message: string) => void;
   /** How long to wait for a connecting MCP server when needed. */
@@ -779,8 +780,15 @@ export class ToolTwin {
     const mcpToolOwners = new Map<string, string>();
     // No settings of its own: none of the user's packages to resolve, and
     // the session's trust decides whether MCP reads the project's config.
+    // Without a default model that the twin has, Pi may ask a provider's
+    // service for one, which delays opening by up to five seconds.
     const settingsManager = SettingsManager.inMemory(
-      {},
+      options.model
+        ? {
+            defaultProvider: options.model.provider,
+            defaultModel: options.model.id,
+          }
+        : {},
       { projectTrusted: trusted },
     );
     const resourceLoader = new DefaultResourceLoader({
@@ -837,10 +845,6 @@ export class ToolTwin {
       resourceLoader,
       sessionManager: SessionManager.inMemory(cwd),
       noTools: "builtin",
-      // Given as is, since the twin may lack a provider that the session
-      // has. Without a model, Pi may ask a provider's service for a default,
-      // which delays opening by up to five seconds.
-      ...(options.model ? { model: options.model } : {}),
     });
     // Before binding, which starts the extensions.
     const { onUsage } = options;

@@ -3569,7 +3569,7 @@ test("a script with a timeout parks on a connecting server, and resumes after a 
                 fauxToolCall("codemode", {
                   code: `// @options: {"timeout_ms": 60000}
 await tools.mcp.slow.ping({});
-return await api("mcp__other");`,
+return (await Promise.all(["mcp__other"].map(api))).join();`,
                 }),
               ],
               { stopReason: "toolUse" },

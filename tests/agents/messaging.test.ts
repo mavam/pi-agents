@@ -11,7 +11,10 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
 import type { ConversationId, Storage } from "@earendil-works/pi-durable";
-import type { MessagingOptions } from "../../src/agents/messaging.js";
+import {
+  droppedNote,
+  type MessagingOptions,
+} from "../../src/agents/messaging.js";
 import type { AgentService } from "../../src/agents/service.js";
 import { agentToolViews } from "../../src/ui/tool-views.js";
 import {
@@ -26,6 +29,7 @@ import {
   tempDir,
   textOf,
   until,
+  untilRunning,
 } from "./helpers.js";
 
 let services: AgentService[] = [];
@@ -340,7 +344,7 @@ describe("messaging", () => {
   test("an interrupt aborts the recipient's work, whose job the message then answers", async () => {
     const service = await open();
     await service.spawnGraph({ agents: [spec("b", "hold")] });
-    await until(() => service.get("b")?.state === "working");
+    await untilRunning(service, "b");
     const now = JSON.stringify({
       name: "b",
       message: "hello",
@@ -362,7 +366,7 @@ describe("messaging", () => {
     expect(answers).toContain("b: got: hello");
   });
 
-  test("a crash after an interrupt's log never aborts the work its message started", async () => {
+  test("a crash after an interrupt's log never aborts the work its message started, nor loses what it dropped", async () => {
     const directory = tempDir();
     let held = false;
     const before = await open({
@@ -375,7 +379,8 @@ describe("messaging", () => {
       },
     });
     await before.spawnGraph({ agents: [spec("b", "hold")] });
-    await until(() => before.get("b")?.state === "working");
+    await untilRunning(before, "b");
+    await before.prompt("b", "queued", "followUp");
     const now = JSON.stringify({
       name: "b",
       message: "briefly hello",
@@ -391,6 +396,9 @@ describe("messaging", () => {
     expect(after.get("b")?.state).toBe("idle");
     expect(count(await transcript(after, "b"), "[from a] briefly hello")).toBe(
       1,
+    );
+    expect(after.get("a")?.result?.text).toStartWith(
+      `tool: Interrupted b and sent the message.${droppedNote(1)}`,
     );
   });
 
@@ -421,10 +429,10 @@ describe("messaging", () => {
     await service.spawnGraph({
       agents: [{ ...spec("b", `spawn ${child}`), spawn: true }],
     });
-    await until(() => service.get("b.c")?.state === "working");
+    await untilRunning(service, "b.c");
     await until(() => service.get("b")?.state === "idle");
     await service.send("b", "linger", "steer");
-    await until(() => service.get("b")?.state === "working");
+    await untilRunning(service, "b");
     const now = JSON.stringify({
       name: "b",
       message: "fix",
@@ -452,7 +460,7 @@ describe("messaging", () => {
   test("an interrupt keeps other agents' queued messages for the next input", async () => {
     const service = await open();
     await service.spawnGraph({ agents: [spec("b", "hold")] });
-    await until(() => service.get("b")?.state === "working");
+    await untilRunning(service, "b");
     await service.spawnGraph({ agents: [spec("a", SEND)] });
     await until(() => service.messages()[0]?.status === "queued");
     await service.interrupt("b");

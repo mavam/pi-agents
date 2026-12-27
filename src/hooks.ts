@@ -57,6 +57,9 @@ export interface AgentRequestContext {
     readonly provider: string;
     readonly api: string;
     readonly id: string;
+    /** The model's configured endpoint. Request hooks only: a response doesn't
+     * say which endpoint answered. */
+    readonly baseUrl?: string;
   };
   readonly state: ReadonlyAgentExtensionValue | undefined;
   readonly signal?: AbortSignal;

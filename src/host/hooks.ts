@@ -409,7 +409,7 @@ export class AgentRequestHooks {
       const signal = options?.signal;
       const contextOf = (
         namespace: string,
-        dispatched: { provider: string; api: string; id: string },
+        dispatched: AgentRequestContext["model"],
         ctxSignal: AbortSignal | undefined,
       ): AgentRequestContext =>
         Object.freeze({
@@ -420,6 +420,9 @@ export class AgentRequestHooks {
             provider: dispatched.provider,
             api: dispatched.api,
             id: dispatched.id,
+            ...(dispatched.baseUrl === undefined
+              ? {}
+              : { baseUrl: dispatched.baseUrl }),
           }),
           state: Object.hasOwn(state, namespace) ? state[namespace] : undefined,
           signal: ctxSignal,
@@ -492,7 +495,7 @@ export class AgentRequestHooks {
     message: AssistantMessage,
     contextOf: (
       namespace: string,
-      model: { provider: string; api: string; id: string },
+      model: AgentRequestContext["model"],
       ctxSignal: AbortSignal | undefined,
     ) => AgentRequestContext,
   ): void {

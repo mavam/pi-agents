@@ -680,6 +680,7 @@ return "ok";`,
         async onAgentRequest(ctx, payload) {
           expect(ctx.state).toBeUndefined();
           expect(ctx.model.id).toBe("actual-dispatch");
+          expect(ctx.model.baseUrl).toBe("https://actual.invalid");
           expect(payload).toBeNull();
           if (fail) throw new Error("do not dispatch");
           if (hold) {
@@ -704,7 +705,11 @@ return "ok";`,
         () => async (_context, options, _state, model) => {
           const payload = await options?.onPayload?.(
             {},
-            { ...model, id: "actual-dispatch" },
+            {
+              ...model,
+              id: "actual-dispatch",
+              baseUrl: "https://actual.invalid",
+            },
           );
           payloads.push(payload);
           return fauxAssistantMessage("ok");

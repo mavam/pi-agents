@@ -122,6 +122,7 @@ The context contains:
 | `agent.id`, `agent.name` | Committed agent identity |
 | `requestId` | One model call; its rebuilt payloads and response share it |
 | `model.provider`, `model.api`, `model.id` | Actual dispatched model, after routing |
+| `model.baseUrl` | Its configured endpoint, as in Pi's model definition, to recognize additional accounts of a provider. May contain placeholders such as `{location}` |
 | `state` | Your namespace's detached, deeply frozen JSON, or `undefined` |
 | `signal` | The child request's abort signal, when available |
 
@@ -201,13 +202,13 @@ detached and frozen.
 
 `onAgentResponse(ctx, message)` runs once per agent model call, after the
 provider's message settles: answers, tool calls, errors, and aborts alike.
-`ctx` shares the `requestId` of any `onAgentRequest` calls for that
-request (calls that fail before `onPayload` runs, such as credential
-errors, still emit `onAgentResponse` without a prior `onAgentRequest`),
-`ctx.model.id` uses `message.responseModel ?? message.model` (the model
-that answered, including fallbacks), and `ctx.signal` aborts on session
-shutdown rather than when the request ends. The message carries the
-content, `usage`, `stopReason`, and `errorMessage`. Compaction summary
+`ctx` shares the `requestId` of any `onAgentRequest` calls for that request
+(calls that fail before `onPayload` runs, such as credential errors, still
+emit `onAgentResponse` without a prior `onAgentRequest`), `ctx.model.id`
+uses `message.responseModel ?? message.model` (the model that answered,
+including fallbacks), `ctx.model.baseUrl` is absent, and `ctx.signal` aborts
+on session shutdown rather than when the request ends. The message carries
+the content, `usage`, `stopReason`, and `errorMessage`. Compaction summary
 requests get one too; for deferred providers it fires on the `deferred`
 handle rather than the later polled response. Observers start in
 registration order without blocking the agent or each other, and stop once

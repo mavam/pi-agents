@@ -1,0 +1,10 @@
+created: 2026-12-27
+title: Agent request endpoints and clearer interrupts
+intro: >-
+  Extensions now learn which endpoint an agent's request uses, so they can support
+  additional accounts of a provider. This release also reports interrupts correctly
+  after a crash and makes more codemode scripts wait for MCP servers that are still
+  connecting.
+source:
+  mode: sync-stable-queue
+  previous_stable: v0.48.0

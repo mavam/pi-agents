@@ -105,6 +105,7 @@ type AgentsStateSnapshot = {
       | "skipped";
     closed: boolean;
   }[];
+  heldResult?: true;
 };
 ```
 
@@ -114,9 +115,16 @@ are working again, including graph nodes and spawned agents. It does not
 include prompts, results, tool arguments, or other private conversation data.
 The payload, agent array, and entries are detached, frozen objects.
 
+`heldResult` promises one thing: a finished result can't reach the parent
+until the user acts. Today that means closing the attach view. Don't infer
+which agent it belongs to or what the user has to do, since both may change.
+It is absent otherwise, also for a result that `agent_wait` already took and
+for one that only waits for the parent to become idle.
+
 The initial snapshot follows session restoration, including when no agents
-exist. Further snapshots publish when membership, name, state, or closed
-status changes; streaming progress alone does not produce events.
+exist. Further snapshots publish when membership, name, state, closed
+status, or `heldResult` changes; streaming progress alone does not produce
+events.
 
 `instanceId` identifies one publisher/session lifetime and changes on reload
 or replacement. `sequence` increases within that instance, starting at one;
@@ -145,6 +153,8 @@ is active **or** any child's state is `working` or `waiting`. A graph
 node's `waiting` state means its work is still pending on its inputs, which
 can outlast every `working` child, for example while stored work resumes.
 It does not mean waiting for the user, so it must not be interpreted as a
-blocked user dialog. pi-agents already applies this rule to Pi's own
-terminal status in interactive mode, so terminals that read it need no
-integration.
+blocked user dialog. `heldResult` does mean waiting for the user, but it can
+be present while the parent or other children still work, so show it only
+once none of them is active. pi-agents already applies the working rule to
+Pi's own terminal status in interactive mode, so terminals that read it need
+no integration.

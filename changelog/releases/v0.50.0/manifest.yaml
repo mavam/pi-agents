@@ -1,0 +1,9 @@
+created: 2026-12-29
+title: Results held back by the attach view
+intro: >-
+  This release lets other extensions tell when a finished result can't reach Pi until
+  you act, such as while you're attached to an agent. Status integrations can then
+  show that the session needs you instead of reporting it as idle.
+source:
+  mode: sync-stable-queue
+  previous_stable: v0.49.0
